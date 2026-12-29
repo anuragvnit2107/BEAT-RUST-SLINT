@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod library;
 mod playback;
 mod scanner;
 mod state;
@@ -11,10 +12,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rfd::FileDialog;
-use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use playback::{format_time, PlaybackEngine, PlaybackStatus, RepeatMode};
-use scanner::{find_duplicate_groups, format_file_size, scan_lyrics_folder, scan_music_folder};
+use library::{Library, SongRecord};
+use playback::{format_time, PlaybackEngine, PlaybackStatus, RepeatMode, TrackInfo};
+use scanner::{find_duplicate_groups, format_file_size, scan_lyrics_folder};
 use state::{
     AccentMode, AppState, ThemeMode, MAX_ACCENT_INDEX, MAX_FONT_PERCENT, MAX_FONT_STYLE_INDEX,
     MIN_FONT_PERCENT,
@@ -28,12 +30,13 @@ fn main() -> Result<(), slint::PlatformError> {
     let engine = Rc::new(PlaybackEngine::new());
     let last_duration = Rc::new(Cell::new(0.0f64));
     let dismissed_error: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let library: Rc<RefCell<Library>> = Rc::new(RefCell::new(Library::default()));
 
     // Load persisted state and scan saved folders BEFORE the first screen is shown,
-    // so the UI never flashes default values.
+    // so the UI never flashes default values. Library stays in memory only.
     let app_state = Rc::new(RefCell::new(AppState::load()));
     apply_state_to_ui(&window, &app_state.borrow());
-    refresh_music_folder(&window, &app_state.borrow().music_folder);
+    refresh_music_folder(&window, &library, &engine, &app_state.borrow().music_folder);
     refresh_lyrics_folder(&window, &app_state.borrow().lyrics_folder);
 
     // Optional CLI argument allows testing local audio files immediately in Milestone 1
@@ -164,7 +167,9 @@ fn main() -> Result<(), slint::PlatformError> {
             if folder.is_empty() {
                 w.set_duplicate_group_count(0);
                 w.set_duplicate_extra_count(0);
-                w.set_duplicate_status_message("Select a Music Folder first to find duplicates.".into());
+                w.set_duplicate_status_message(
+                    "Select a Music Folder first to find duplicates.".into(),
+                );
                 w.set_duplicate_rows(ModelRc::from(Rc::new(VecModel::<DuplicateRowItem>::default())));
                 return;
             }
@@ -206,6 +211,8 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let weak = window.as_weak();
         let state = Rc::clone(&app_state);
+        let lib = Rc::clone(&library);
+        let eng = Rc::clone(&engine);
         window.on_change_music_folder(move || {
             let Some(w) = weak.upgrade() else {
                 return;
@@ -219,21 +226,23 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = state.borrow_mut();
             s.music_folder = abs_path.clone();
             w.set_music_folder(abs_path.clone().into());
-            refresh_music_folder(&w, &abs_path);
+            refresh_music_folder(&w, &lib, &eng, &abs_path);
             save_state_or_banner(&w, &s);
         });
     }
 
-    // Settings: Rescan Music Folder (keeps saved path and count if missing)
+    // Settings: Rescan Music Folder (keeps saved path and library if missing)
     {
         let weak = window.as_weak();
         let state = Rc::clone(&app_state);
+        let lib = Rc::clone(&library);
+        let eng = Rc::clone(&engine);
         window.on_rescan_music_folder(move || {
             let Some(w) = weak.upgrade() else {
                 return;
             };
             let folder = state.borrow().music_folder.clone();
-            refresh_music_folder(&w, &folder);
+            refresh_music_folder(&w, &lib, &eng, &folder);
         });
     }
 
@@ -269,6 +278,114 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             let folder = state.borrow().lyrics_folder.clone();
             refresh_lyrics_folder(&w, &folder);
+        });
+    }
+
+    // Step A: Play any song clicked in Songs / Album Detail / Artist Detail / Search
+    {
+        let lib = Rc::clone(&library);
+        let eng = Rc::clone(&engine);
+        window.on_play_track(move |index| {
+            let borrowed = lib.borrow();
+            if index < 0 {
+                return;
+            }
+            if let Some(song) = borrowed.songs.get(index as usize) {
+                eng.play_path(
+                    song.path.clone(),
+                    song.title.clone(),
+                    song.artist.clone(),
+                    false,
+                );
+            }
+        });
+    }
+
+    // Home: Play Library starts from the first song in the sorted in-memory library
+    {
+        let lib = Rc::clone(&library);
+        let eng = Rc::clone(&engine);
+        window.on_play_library(move || {
+            let borrowed = lib.borrow();
+            if let Some(first) = borrowed.songs.first() {
+                eng.set_queue(build_queue(&borrowed.songs));
+                eng.play_path(
+                    first.path.clone(),
+                    first.title.clone(),
+                    first.artist.clone(),
+                    false,
+                );
+            }
+        });
+    }
+
+    // Step A: Open album detail screen
+    {
+        let weak = window.as_weak();
+        let lib = Rc::clone(&library);
+        window.on_open_album(move |album_index| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let borrowed = lib.borrow();
+            if album_index < 0 {
+                return;
+            }
+            let Some(album) = borrowed.albums.get(album_index as usize) else {
+                return;
+            };
+            let rows = build_song_rows_for_indices(&borrowed.songs, &album.song_indices);
+            w.set_selected_album_title(album.title.as_str().into());
+            w.set_selected_album_artist(album.artist.as_str().into());
+            w.set_selected_album_songs(ModelRc::from(Rc::new(VecModel::from(rows))));
+            w.set_active_nav("album-detail".into());
+        });
+    }
+
+    // Step A: Open artist detail screen
+    {
+        let weak = window.as_weak();
+        let lib = Rc::clone(&library);
+        window.on_open_artist(move |artist_index| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let borrowed = lib.borrow();
+            if artist_index < 0 {
+                return;
+            }
+            let Some(artist) = borrowed.artists.get(artist_index as usize) else {
+                return;
+            };
+            let rows = build_song_rows_for_indices(&borrowed.songs, &artist.song_indices);
+            w.set_selected_artist_name(artist.name.as_str().into());
+            w.set_selected_artist_songs(ModelRc::from(Rc::new(VecModel::from(rows))));
+            w.set_active_nav("artist-detail".into());
+        });
+    }
+
+    // Step A: Live sidebar search across title, artist, and album (case-insensitive)
+    {
+        let weak = window.as_weak();
+        let lib = Rc::clone(&library);
+        window.on_search_changed(move |query| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let q = query.to_string();
+            if q.trim().is_empty() {
+                w.set_search_results(ModelRc::from(Rc::new(VecModel::<SongRowItem>::default())));
+                if w.get_active_nav().as_str() == "search" {
+                    w.set_active_nav("home".into());
+                }
+                return;
+            }
+
+            let borrowed = lib.borrow();
+            let indices = borrowed.search_indices(&q);
+            let rows = build_song_rows_for_indices(&borrowed.songs, &indices);
+            w.set_search_results(ModelRc::from(Rc::new(VecModel::from(rows))));
+            w.set_active_nav("search".into());
         });
     }
 
@@ -425,23 +542,184 @@ fn apply_state_to_ui(window: &BeatsWindow, state: &AppState) {
     window.set_lyrics_folder(state.lyrics_folder.as_str().into());
 }
 
-fn refresh_music_folder(window: &BeatsWindow, folder: &str) {
+fn refresh_music_folder(
+    window: &BeatsWindow,
+    library: &Rc<RefCell<Library>>,
+    engine: &Rc<PlaybackEngine>,
+    folder: &str,
+) {
     if folder.is_empty() {
+        *library.borrow_mut() = Library::default();
         window.set_music_folder_missing(false);
         window.set_music_count(0);
         window.set_song_count(0);
+        window.set_album_count(0);
+        window.set_unreadable_count(0);
+        window.set_unreadable_paths(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
+        clear_library_models(window);
         return;
     }
 
-    let result = scan_music_folder(Path::new(folder));
-    if result.exists {
-        window.set_music_folder_missing(false);
-        window.set_music_count(result.count as i32);
-        window.set_song_count(result.count as i32);
-    } else {
-        // Keep the saved path and existing in-memory count; only show the warning.
+    let scanned = Library::scan(Path::new(folder));
+    if !scanned.exists {
+        // Keep the saved path and existing in-memory library; only show the warning.
         window.set_music_folder_missing(true);
+        return;
     }
+
+    if scanned.unreadable_count > 0 {
+        eprintln!(
+            "Beats: skipped {} unreadable file(s) (first {}): {:?}",
+            scanned.unreadable_count,
+            scanned.unreadable_paths.len(),
+            scanned.unreadable_paths
+        );
+    }
+
+    let bad_paths: Vec<SharedString> = scanned
+        .unreadable_paths
+        .iter()
+        .map(|p| p.as_str().into())
+        .collect();
+
+    window.set_music_folder_missing(false);
+    window.set_music_count(scanned.songs.len() as i32);
+    window.set_song_count(scanned.songs.len() as i32);
+    window.set_album_count(scanned.albums.len() as i32);
+    window.set_unreadable_count(scanned.unreadable_count as i32);
+    window.set_unreadable_paths(ModelRc::from(Rc::new(VecModel::from(bad_paths))));
+
+    let all_song_rows: Vec<SongRowItem> = scanned
+        .songs
+        .iter()
+        .enumerate()
+        .map(|(idx, song)| song_to_row(idx, song))
+        .collect();
+    let album_rows = build_album_rows(&scanned);
+    let artist_rows: Vec<ArtistRowItem> = scanned
+        .artists
+        .iter()
+        .enumerate()
+        .map(|(idx, artist)| ArtistRowItem {
+            index: idx as i32,
+            name: artist.name.as_str().into(),
+            song_count: artist.song_indices.len() as i32,
+        })
+        .collect();
+    let home_albums: Vec<AlbumCardData> = scanned
+        .albums
+        .iter()
+        .take(12)
+        .enumerate()
+        .map(|(idx, album)| AlbumCardData {
+            id: idx as i32,
+            title: album.title.as_str().into(),
+            artist: album.artist.as_str().into(),
+            cover: Default::default(),
+            has_cover: false,
+        })
+        .collect();
+
+    window.set_songs_rows(ModelRc::from(Rc::new(VecModel::from(all_song_rows))));
+    window.set_album_rows(ModelRc::from(Rc::new(VecModel::from(album_rows))));
+    window.set_artist_rows(ModelRc::from(Rc::new(VecModel::from(artist_rows))));
+    window.set_albums(ModelRc::from(Rc::new(VecModel::from(home_albums))));
+
+    let current_query = window.get_search_query().to_string();
+    if !current_query.trim().is_empty() {
+        let indices = scanned.search_indices(&current_query);
+        let rows = build_song_rows_for_indices(&scanned.songs, &indices);
+        window.set_search_results(ModelRc::from(Rc::new(VecModel::from(rows))));
+    }
+
+    engine.set_queue(build_queue(&scanned.songs));
+    *library.borrow_mut() = scanned;
+}
+
+fn clear_library_models(window: &BeatsWindow) {
+    window.set_songs_rows(ModelRc::from(Rc::new(VecModel::<SongRowItem>::default())));
+    window.set_album_rows(ModelRc::from(Rc::new(VecModel::<AlbumRowFour>::default())));
+    window.set_artist_rows(ModelRc::from(Rc::new(VecModel::<ArtistRowItem>::default())));
+    window.set_albums(ModelRc::from(Rc::new(VecModel::<AlbumCardData>::default())));
+    window.set_selected_album_songs(ModelRc::from(Rc::new(VecModel::<SongRowItem>::default())));
+    window.set_selected_artist_songs(ModelRc::from(Rc::new(VecModel::<SongRowItem>::default())));
+    window.set_search_results(ModelRc::from(Rc::new(VecModel::<SongRowItem>::default())));
+}
+
+fn song_to_row(idx: usize, song: &SongRecord) -> SongRowItem {
+    SongRowItem {
+        index: idx as i32,
+        title: song.title.as_str().into(),
+        artist: song.artist.as_str().into(),
+        album: song.album.as_str().into(),
+        duration: format_time(song.duration_secs as f64).into(),
+    }
+}
+
+fn build_song_rows_for_indices(songs: &[SongRecord], indices: &[usize]) -> Vec<SongRowItem> {
+    indices
+        .iter()
+        .filter_map(|&idx| songs.get(idx).map(|song| song_to_row(idx, song)))
+        .collect()
+}
+
+fn build_album_rows(library: &Library) -> Vec<AlbumRowFour> {
+    let empty = AlbumGridItem {
+        index: -1,
+        title: "".into(),
+        artist: "".into(),
+        song_count: 0,
+    };
+
+    library
+        .albums
+        .chunks(4)
+        .enumerate()
+        .map(|(chunk_idx, chunk)| {
+            let base = chunk_idx * 4;
+            let make = |offset: usize| -> (bool, AlbumGridItem) {
+                match chunk.get(offset) {
+                    Some(album) => (
+                        true,
+                        AlbumGridItem {
+                            index: (base + offset) as i32,
+                            title: album.title.as_str().into(),
+                            artist: album.artist.as_str().into(),
+                            song_count: album.song_indices.len() as i32,
+                        },
+                    ),
+                    None => (false, empty.clone()),
+                }
+            };
+            let (has_0, item_0) = make(0);
+            let (has_1, item_1) = make(1);
+            let (has_2, item_2) = make(2);
+            let (has_3, item_3) = make(3);
+            AlbumRowFour {
+                has_0,
+                item_0,
+                has_1,
+                item_1,
+                has_2,
+                item_2,
+                has_3,
+                item_3,
+            }
+        })
+        .collect()
+}
+
+fn build_queue(songs: &[SongRecord]) -> Vec<TrackInfo> {
+    songs
+        .iter()
+        .map(|s| TrackInfo {
+            path: s.path.clone(),
+            title: s.title.clone(),
+            artist: s.artist.clone(),
+            duration_secs: s.duration_secs,
+            external_file: false,
+        })
+        .collect()
 }
 
 fn refresh_lyrics_folder(window: &BeatsWindow, folder: &str) {

@@ -5,8 +5,15 @@ import { HomeView } from "home.slint";
 import { PlayerBar } from "player_bar.slint";
 import { AboutShowcase } from "about.slint";
 import { SettingsView, DuplicateRowItem } from "settings.slint";
+import {
+    SongsView, AlbumsView, AlbumDetailView, ArtistsView, ArtistDetailView, SearchView,
+    SongRowItem, AlbumGridItem, AlbumRowFour, ArtistRowItem,
+} from "library.slint";
 
-export { Theme, TrackCardData, AlbumCardData, DuplicateRowItem }
+export {
+    Theme, TrackCardData, AlbumCardData, DuplicateRowItem,
+    SongRowItem, AlbumGridItem, AlbumRowFour, ArtistRowItem,
+}
 
 export component BeatsWindow inherits Window {
     title: "Beats";
@@ -51,6 +58,8 @@ export component BeatsWindow inherits Window {
     in-out property <string> music-folder: "";
     in-out property <int> music-count: 0;
     in-out property <bool> music-folder-missing: false;
+    in-out property <int> unreadable-count: 0;
+    in-out property <[string]> unreadable-paths;
     in-out property <string> lyrics-folder: "";
     in-out property <int> lyrics-count: 0;
     in-out property <bool> lyrics-folder-missing: false;
@@ -63,6 +72,17 @@ export component BeatsWindow inherits Window {
     in-out property <int> duplicate-extra-count: 0;
     in-out property <string> duplicate-status-message: "";
     in-out property <[DuplicateRowItem]> duplicate-rows;
+
+    // Step A in-memory library models
+    in-out property <[SongRowItem]> songs-rows;
+    in-out property <[AlbumRowFour]> album-rows;
+    in-out property <[ArtistRowItem]> artist-rows;
+    in-out property <string> selected-album-title: "";
+    in-out property <string> selected-album-artist: "";
+    in-out property <[SongRowItem]> selected-album-songs;
+    in-out property <string> selected-artist-name: "";
+    in-out property <[SongRowItem]> selected-artist-songs;
+    in-out property <[SongRowItem]> search-results;
 
     in-out property <string> error-message: "";
 
@@ -81,6 +101,7 @@ export component BeatsWindow inherits Window {
     callback play-library();
     callback play-track(int);
     callback open-album(int);
+    callback open-artist(int);
     callback open-now-playing();
     callback toggle-favourite();
     callback toggle-shuffle();
@@ -136,12 +157,63 @@ export component BeatsWindow inherits Window {
                     open-album(id) => { root.open-album(id); }
                 }
 
+                if root.active-nav == "songs" : SongsView {
+                    width: parent.width;
+                    height: parent.height;
+                    songs: root.songs-rows;
+                    play-song(idx) => { root.play-track(idx); }
+                }
+
+                if root.active-nav == "albums" : AlbumsView {
+                    width: parent.width;
+                    height: parent.height;
+                    album-count: root.album-count;
+                    rows: root.album-rows;
+                    open-album(idx) => { root.open-album(idx); }
+                }
+
+                if root.active-nav == "album-detail" : AlbumDetailView {
+                    width: parent.width;
+                    height: parent.height;
+                    album-title: root.selected-album-title;
+                    album-artist: root.selected-album-artist;
+                    songs: root.selected-album-songs;
+                    back => { root.active-nav = "albums"; }
+                    play-song(idx) => { root.play-track(idx); }
+                }
+
+                if root.active-nav == "artists" : ArtistsView {
+                    width: parent.width;
+                    height: parent.height;
+                    artists: root.artist-rows;
+                    open-artist(idx) => { root.open-artist(idx); }
+                }
+
+                if root.active-nav == "artist-detail" : ArtistDetailView {
+                    width: parent.width;
+                    height: parent.height;
+                    artist-name: root.selected-artist-name;
+                    songs: root.selected-artist-songs;
+                    back => { root.active-nav = "artists"; }
+                    play-song(idx) => { root.play-track(idx); }
+                }
+
+                if root.active-nav == "search" : SearchView {
+                    width: parent.width;
+                    height: parent.height;
+                    query: root.search-query;
+                    results: root.search-results;
+                    play-song(idx) => { root.play-track(idx); }
+                }
+
                 if root.active-nav == "settings" : SettingsView {
                     width: parent.width;
                     height: parent.height;
                     music-folder: root.music-folder;
                     music-count: root.music-count;
                     music-folder-missing: root.music-folder-missing;
+                    unreadable-count: root.unreadable-count;
+                    unreadable-paths: root.unreadable-paths;
                     lyrics-folder: root.lyrics-folder;
                     lyrics-count: root.lyrics-count;
                     lyrics-folder-missing: root.lyrics-folder-missing;
@@ -177,13 +249,24 @@ export component BeatsWindow inherits Window {
                     }
                 }
 
-                // Non-home, non-settings screens are scheduled for later milestones.
-                if root.active-nav != "home" && root.active-nav != "settings" : VerticalLayout {
+                // Remaining screens (Step B & Milestone 3) stay as placeholders until approved.
+                if root.active-nav != "home"
+                    && root.active-nav != "songs"
+                    && root.active-nav != "albums"
+                    && root.active-nav != "album-detail"
+                    && root.active-nav != "artists"
+                    && root.active-nav != "artist-detail"
+                    && root.active-nav != "search"
+                    && root.active-nav != "settings" : VerticalLayout {
                     alignment: center;
                     spacing: 12px;
 
                     Text {
-                        text: root.active-nav == "now-playing" ? "Now Playing" : "Library";
+                        text: root.active-nav == "now-playing" ? "Now Playing"
+                            : root.active-nav == "recent" ? "Recently Played"
+                            : root.active-nav == "favourites" ? "Favourites"
+                            : root.active-nav == "playlists" ? "Playlists"
+                            : "Library";
                         font-size: Theme.text-section;
                         font-weight: 700;
                         color: Theme.text-primary;
@@ -191,7 +274,7 @@ export component BeatsWindow inherits Window {
                     }
 
                     Text {
-                        text: "Scheduled for a later milestone.";
+                        text: "Scheduled for a later step.";
                         font-size: Theme.text-body;
                         color: Theme.text-secondary;
                         horizontal-alignment: center;

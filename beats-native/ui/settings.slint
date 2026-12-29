@@ -360,6 +360,8 @@ export component SettingsView inherits Flickable {
     in property <string> music-folder: "";
     in property <int> music-count: 0;
     in property <bool> music-folder-missing: false;
+    in property <int> unreadable-count: 0;
+    in property <[string]> unreadable-paths;
     in property <string> lyrics-folder: "";
     in property <int> lyrics-count: 0;
     in property <bool> lyrics-folder-missing: false;
@@ -551,6 +553,38 @@ export component SettingsView inherits Flickable {
                             font-weight: 600;
                             color: Theme.warn-text;
                             wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.music-folder != "" && !root.music-folder-missing && root.unreadable-count > 0 : Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.warn-bg;
+                    border-width: 1px;
+                    border-color: Theme.warn-border;
+
+                    VerticalLayout {
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 4px;
+
+                        Text {
+                            text: root.unreadable-count == 1
+                                ? "1 unreadable file skipped:"
+                                : "\{root.unreadable-count} unreadable files skipped (showing up to 10):";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Theme.warn-text;
+                            wrap: word-wrap;
+                        }
+
+                        for bad-path in root.unreadable-paths : Text {
+                            text: bad-path;
+                            font-size: 11px;
+                            color: Theme.warn-text;
+                            overflow: elide;
                         }
                     }
                 }
