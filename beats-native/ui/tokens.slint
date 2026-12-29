@@ -1,5 +1,5 @@
 // Design tokens extracted from the Beats reference screenshots.
-// Style: Current only (Liquid Glass removed per user choice).
+// Style: Current only.
 // Accent: Dark theme uses teal-mint (#3bdac2); Light theme uses sky blue (#2cb9f5).
 // Font: Intentionally unset (platform default) pending user decision on bundling
 // the screenshot font vs. using Windows Segoe UI.
@@ -13,8 +13,12 @@ export global Theme {
     out property <color> bg-player:        dark-mode ? #121617 : #ffffff;
     out property <color> bg-surface:       dark-mode ? #1d2325 : #dce2e7;
     out property <color> bg-surface-hover: dark-mode ? #252c2f : #d1d9e0;
-    out property <color> bg-card:          dark-mode ? #181e20 : #e8edf1;
-    out property <color> border-subtle:    dark-mode ? #22292b : #d8e0e6;
+    out property <color> bg-card:          dark-mode ? #14191b : #ffffff;
+    out property <color> bg-card-inset:    dark-mode ? #1b2123 : #f4f6f8;
+    out property <color> bg-segment:       dark-mode ? #1f2528 : #edf0f3;
+    out property <color> bg-segment-on:    dark-mode ? #14191b : #ffffff;
+    out property <color> border-subtle:    dark-mode ? #22292b : #e2e7ec;
+    out property <color> border-control:   dark-mode ? #2d3538 : #d5dce2;
 
     out property <color> text-primary:     dark-mode ? #f3f6f8 : #11161a;
     out property <color> text-secondary:   dark-mode ? #8d989d : #5e6a73;
@@ -22,7 +26,7 @@ export global Theme {
 
     out property <color> accent:           dark-mode ? #3bdac2 : #2cb9f5;
     out property <color> accent-hover:     dark-mode ? #4fe3cd : #45c3f7;
-    out property <color> accent-soft:      dark-mode ? #153330 : #d6edf8;
+    out property <color> accent-soft:      dark-mode ? #153330 : #e2f5fe;
     out property <color> accent-on:        #ffffff;
 
     out property <color> play-btn-bg:      dark-mode ? #ffffff : #0e1418;
@@ -31,9 +35,22 @@ export global Theme {
     out property <color> slider-track:     dark-mode ? #2d3437 : #d6dce1;
     out property <color> vol-thumb:        dark-mode ? #f3f6f8 : #0e1418;
 
+    out property <color> warn-bg:          dark-mode ? #2a2112 : #fcf2e3;
+    out property <color> warn-border:      dark-mode ? #6b4b16 : #f4ce93;
+    out property <color> warn-heading:     dark-mode ? #f5b63b : #f0a500;
+    out property <color> warn-text:        dark-mode ? #f2c97d : #8a4b08;
+
     out property <color> error-bg:         dark-mode ? #3a1f22 : #fdecea;
     out property <color> error-border:     dark-mode ? #6e3137 : #f3b8b2;
     out property <color> error-text:       dark-mode ? #f7b8b8 : #8c2620;
+
+    // Appearance accent swatch presets (in exact screenshot order)
+    out property <color> swatch-red:       #ef5a44;
+    out property <color> swatch-indigo:    #6366f1;
+    out property <color> swatch-green:     #10b981;
+    out property <color> swatch-cyan:      #06b6d4;
+    out property <color> swatch-amber:     #f59e0b;
+    out property <color> swatch-pink:      #f43f5e;
 
     // Layout metrics
     out property <length> sidebar-width:   216px;
@@ -41,6 +58,7 @@ export global Theme {
     out property <length> radius-sm:       8px;
     out property <length> radius-md:       10px;
     out property <length> radius-lg:       12px;
+    out property <length> radius-card:     16px;
     out property <length> radius-pill:     20px;
 
     // Font sizes

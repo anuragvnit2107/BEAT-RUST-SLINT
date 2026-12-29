@@ -1,7 +1,7 @@
 // About screen matching screenshot 11 (Light Mode / Dark Mode animated logo showcase)
 // with AboutSlint included for Slint royalty-free licence attribution.
 
-import { AboutSlint } from "std-widgets.slint";
+import { AboutSlint, Palette } from "std-widgets.slint";
 import { BeatsLogo } from "logo.slint";
 import { IconRefresh, IconClose } from "icons.slint";
 
@@ -204,9 +204,9 @@ export component AboutShowcase inherits Rectangle {
         width: about-slint-wrap.preferred-width;
         height: about-slint-wrap.preferred-height;
         border-radius: 10px;
-        background: #ffffffd9;
+        background: Palette.background;
         border-width: 1px;
-        border-color: #d8e0e6;
+        border-color: Palette.border;
 
         about-slint-wrap := VerticalLayout {
             padding-top: 6px;
