@@ -16,6 +16,9 @@ use lofty::picture::PictureType;
 use lofty::probe::Probe;
 
 pub const THUMB_SIZE: u32 = 256;
+pub const BLUR_BG_SIZE: u32 = 128;
+/// Gaussian sigma at 128 px resolution (~40 px visual spread/diameter while preserving poster shapes).
+pub const BLUR_SIGMA: f32 = 14.0;
 pub const FALLBACK_COUNT: usize = 7;
 
 const FALLBACK_BYTES: [&[u8]; FALLBACK_COUNT] = [
@@ -53,15 +56,18 @@ pub enum CoverExtractStatus {
     Error,
 }
 
-/// Decoded 256x256 RGBA thumbnails for the 7 embedded fallback covers.
+/// Decoded 256x256 RGBA thumbnails and precomputed 128x128 blurred backgrounds
+/// for the 7 embedded fallback covers.
 pub struct FallbackCovers {
     rgba: Vec<Vec<u8>>,
+    blurred_rgba: Vec<(Vec<u8>, u32, u32)>,
     palettes: Vec<CoverPalette>,
 }
 
 impl FallbackCovers {
     pub fn load_embedded() -> Self {
         let mut rgba = Vec::with_capacity(FALLBACK_COUNT);
+        let mut blurred_rgba = Vec::with_capacity(FALLBACK_COUNT);
         let mut palettes = Vec::with_capacity(FALLBACK_COUNT);
 
         for bytes in FALLBACK_BYTES {
@@ -76,16 +82,29 @@ impl FallbackCovers {
                 ),
             };
             let raw = decoded.into_raw();
+            let blurred = blur_cover_rgba(&raw, THUMB_SIZE, THUMB_SIZE);
+            let (bw, bh) = blurred.dimensions();
+            blurred_rgba.push((blurred.into_raw(), bw, bh));
             palettes.push(extract_cover_palette(&raw));
             rgba.push(raw);
         }
 
-        Self { rgba, palettes }
+        Self {
+            rgba,
+            blurred_rgba,
+            palettes,
+        }
     }
 
     pub fn rgba(&self, index: u8) -> &[u8] {
         let i = (index as usize) % self.rgba.len().max(1);
         self.rgba[i].as_slice()
+    }
+
+    pub fn blurred_rgba(&self, index: u8) -> (&[u8], u32, u32) {
+        let i = (index as usize) % self.blurred_rgba.len().max(1);
+        let (ref buf, w, h) = self.blurred_rgba[i];
+        (buf.as_slice(), w, h)
     }
 
     pub fn palette(&self, index: u8) -> CoverPalette {
@@ -125,6 +144,73 @@ pub fn default_cache_dir() -> Option<PathBuf> {
 
 pub fn cache_png_path(cache_dir: &Path, key: &str) -> PathBuf {
     cache_dir.join(format!("{key}.png"))
+}
+
+pub fn cache_blur_png_path(cache_dir: &Path, key: &str) -> PathBuf {
+    cache_dir.join(format!("{key}_blur.png"))
+}
+
+/// Resizes `src_rgba` to fit within `BLUR_BG_SIZE` while preserving its aspect ratio,
+/// then applies a Gaussian blur (`BLUR_SIGMA`) suitable for full-screen upscaled Now Playing backgrounds.
+pub fn blur_cover_rgba(src_rgba: &[u8], width: u32, height: u32) -> RgbaImage {
+    let fallback = RgbaImage::from_pixel(
+        BLUR_BG_SIZE,
+        BLUR_BG_SIZE,
+        image::Rgba([22, 30, 34, 255]),
+    );
+    if width == 0 || height == 0 {
+        return fallback;
+    }
+    let Some(img) = RgbaImage::from_raw(width, height, src_rgba.to_vec()) else {
+        return fallback;
+    };
+    let dynamic = image::DynamicImage::ImageRgba8(img);
+    let small = dynamic
+        .resize(BLUR_BG_SIZE, BLUR_BG_SIZE, FilterType::Triangle)
+        .to_rgba8();
+    image::imageops::blur(&small, BLUR_SIGMA)
+}
+
+/// Generates and caches `<key>_blur.png` atomically **once per album**.
+/// If the blurred file already exists, returns its path without re-running Gaussian blur.
+pub fn ensure_blurred_bg_cached(
+    cache_dir: &Path,
+    key: &str,
+    src_rgba: &[u8],
+    src_w: u32,
+    src_h: u32,
+) -> Option<PathBuf> {
+    let dest = cache_blur_png_path(cache_dir, key);
+    if dest.is_file() {
+        return Some(dest);
+    }
+    let blurred = blur_cover_rgba(src_rgba, src_w, src_h);
+    fs::create_dir_all(cache_dir).ok()?;
+    let tmp = cache_dir.join(format!("{key}_blur.png.tmp"));
+    let write_ok = File::create(&tmp).ok().and_then(|file| {
+        let mut writer = BufWriter::new(file);
+        blurred.write_to(&mut writer, ImageFormat::Png).ok()
+    });
+    if write_ok.is_none() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    if fs::rename(&tmp, &dest).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    Some(dest)
+}
+
+/// Loads a cached blurred background PNG as `(rgba8_bytes, width, height)`.
+pub fn load_blurred_bg_rgba(cache_dir: &Path, key: &str) -> Option<(Vec<u8>, u32, u32)> {
+    let path = cache_blur_png_path(cache_dir, key);
+    if !path.is_file() {
+        return None;
+    }
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Some((img.into_raw(), w, h))
 }
 
 /// Extracts the first `CoverFront` picture (falling back to no cover if none exists) from
@@ -236,6 +322,59 @@ impl ThumbnailMemoryCache {
             THUMB_SIZE,
             THUMB_SIZE,
         );
+        let img = slint::Image::from_rgba8(buffer);
+        if self.entries.len() >= self.max_entries {
+            if let Some(oldest) = self.order.first().cloned() {
+                self.order.remove(0);
+                self.entries.remove(&oldest);
+            }
+        }
+        self.order.push(key.to_owned());
+        self.entries.insert(key.to_owned(), img.clone());
+        Some(img)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+}
+
+/// Small bounded memory cache of 128 px blurred Slint background images (one per album).
+pub struct BlurredBgCache {
+    entries: HashMap<String, slint::Image>,
+    order: Vec<String>,
+    max_entries: usize,
+}
+
+impl BlurredBgCache {
+    pub fn new(max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: Vec::new(),
+            max_entries: max_entries.max(4),
+        }
+    }
+
+    pub fn get_or_build(
+        &mut self,
+        cache_dir: &Path,
+        key: &str,
+        src_rgba: Option<&[u8]>,
+    ) -> Option<slint::Image> {
+        if let Some(img) = self.entries.get(key) {
+            return Some(img.clone());
+        }
+        if !cache_blur_png_path(cache_dir, key).is_file() {
+            if let Some(raw) = src_rgba {
+                ensure_blurred_bg_cached(cache_dir, key, raw, THUMB_SIZE, THUMB_SIZE)?;
+            } else {
+                let loaded = load_cached_thumbnail_rgba(cache_dir, key)?;
+                ensure_blurred_bg_cached(cache_dir, key, &loaded, THUMB_SIZE, THUMB_SIZE)?;
+            }
+        }
+        let (raw, w, h) = load_blurred_bg_rgba(cache_dir, key)?;
+        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&raw, w, h);
         let img = slint::Image::from_rgba8(buffer);
         if self.entries.len() >= self.max_entries {
             if let Some(oldest) = self.order.first().cloned() {
@@ -498,5 +637,55 @@ mod tests {
 
         let loaded = load_cached_thumbnail_rgba(&dir.path, key).expect("load cached png");
         assert_eq!(loaded.len(), (THUMB_SIZE * THUMB_SIZE * 4) as usize);
+    }
+
+    #[test]
+    fn blur_function_preserves_aspect_ratio() {
+        // Square 256x256 -> 128x128
+        let sq = vec![180u8, 60, 90, 255].repeat((THUMB_SIZE * THUMB_SIZE) as usize);
+        let sq_blur = blur_cover_rgba(&sq, THUMB_SIZE, THUMB_SIZE);
+        assert_eq!(sq_blur.dimensions(), (BLUR_BG_SIZE, BLUR_BG_SIZE));
+
+        // Rectangular 320x160 (2:1) -> 128x64 (2:1)
+        let (rw, rh) = (320u32, 160u32);
+        let rect = vec![60u8, 120, 220, 255].repeat((rw * rh) as usize);
+        let rect_blur = blur_cover_rgba(&rect, rw, rh);
+        let (bw, bh) = rect_blur.dimensions();
+        let src_ratio = rw as f32 / rh as f32;
+        let out_ratio = bw as f32 / bh as f32;
+        assert!(
+            (src_ratio - out_ratio).abs() < 0.05,
+            "aspect ratio changed: {src_ratio} -> {out_ratio}"
+        );
+    }
+
+    #[test]
+    fn blur_cache_file_created_once_per_album() {
+        let dir = TempDir::new("blur_cache_once");
+        let key = "album_xyz";
+        let src = vec![220u8, 100, 40, 255].repeat((THUMB_SIZE * THUMB_SIZE) as usize);
+
+        let first = ensure_blurred_bg_cached(&dir.path, key, &src, THUMB_SIZE, THUMB_SIZE)
+            .expect("first blur cache write");
+        assert!(first.is_file());
+
+        // Overwrite with sentinel bytes; second call must NOT regenerate or overwrite existing cache file.
+        let sentinel = b"cached-sentinel";
+        fs::write(&first, sentinel).unwrap();
+
+        let second = ensure_blurred_bg_cached(&dir.path, key, &src, THUMB_SIZE, THUMB_SIZE)
+            .expect("second blur cache lookup");
+        assert_eq!(second, first);
+        assert_eq!(fs::read(&second).unwrap(), sentinel);
+    }
+
+    #[test]
+    fn gradient_background_colours_stay_in_readability_range() {
+        let raw = vec![240u8, 190, 40, 255].repeat((THUMB_SIZE * THUMB_SIZE) as usize);
+        let pal = extract_cover_palette(&raw);
+        assert!(rgb_lightness(pal.bg_dark_start) <= 0.25);
+        assert!(rgb_lightness(pal.bg_dark_end) <= 0.25);
+        assert!(rgb_lightness(pal.bg_light_start) >= 0.80);
+        assert!(rgb_lightness(pal.bg_light_end) >= 0.80);
     }
 }

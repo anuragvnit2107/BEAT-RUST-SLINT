@@ -54,6 +54,8 @@ export component NowPlayingView inherits Rectangle {
     in property <bool> is-favourite: false;
     in property <color> bg-start: Theme.np-bg-start-default;
     in property <color> bg-end: Theme.np-bg-end-default;
+    in property <int> bg-mode: 0; // 0 = Blur cover, 1 = Colour gradient
+    in property <image> bg-image;
 
     in property <[LyricLineItem]> lyrics-lines;
     in property <int> active-lyric-index: -1;
@@ -94,17 +96,36 @@ export component NowPlayingView inherits Rectangle {
     property <length> inactive-font-size: 16px * (root.lyrics-font-percent / 100.0);
 
     background: @linear-gradient(135deg, root.bg-start 0%, root.bg-end 100%);
+    clip: true;
+
+    // Blurred cover background (Mode 0) with readability dim scrim for both dark and light themes
+    if root.bg-mode == 0 : Image {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        source: root.bg-image;
+        image-fit: ImageFit.cover;
+    }
+
+    if root.bg-mode == 0 : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: @linear-gradient(180deg, Theme.np-blur-dim-top 0%, Theme.np-blur-dim-bottom 100%);
+    }
 
     VerticalLayout {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
-        padding-top: 22px;
-        padding-bottom: 24px;
+        padding-top: 20px;
+        padding-bottom: 16px;
         padding-left: 28px;
-        padding-right: 32px;
-        spacing: 20px;
+        padding-right: 24px;
+        spacing: 16px;
 
         // Top bar: "< Home" left; sparkle style, theme icon, "BEATS" right
         HorizontalLayout {
@@ -196,7 +217,7 @@ export component NowPlayingView inherits Rectangle {
 
             // Left column: large square cover, title + heart/pencil, subtitle
             VerticalLayout {
-                width: min(360px, max(250px, root.width * 0.30));
+                width: min(390px, max(270px, root.width * 0.31));
                 alignment: center;
                 spacing: 16px;
 
@@ -481,7 +502,7 @@ export component NowPlayingView inherits Rectangle {
                             Text {
                                 x: 4px;
                                 y: 0px;
-                                width: max(80px, parent.width - 16px);
+                                width: max(80px, parent.width - 12px);
                                 height: parent.height;
                                 text: line.text == "" ? "♪" : line.text;
                                 font-family: root.lyric-font-family;

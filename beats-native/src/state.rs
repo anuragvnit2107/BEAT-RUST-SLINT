@@ -38,6 +38,14 @@ pub enum AccentMode {
     MatchAlbumArt,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NowPlayingBackground {
+    #[default]
+    BlurCover,
+    ColourGradient,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppState {
@@ -47,6 +55,7 @@ pub struct AppState {
     pub theme: ThemeMode,
     pub accent_mode: AccentMode,
     pub accent_fixed_index: u8,
+    pub now_playing_bg: NowPlayingBackground,
     pub lyrics_font_style: u8,
     pub lyrics_font_percent: u16,
     pub recently_played: Vec<RecentEntry>,
@@ -63,6 +72,7 @@ impl Default for AppState {
             theme: ThemeMode::Dark,
             accent_mode: AccentMode::MatchAlbumArt,
             accent_fixed_index: 0,
+            now_playing_bg: NowPlayingBackground::BlurCover,
             lyrics_font_style: 0,
             lyrics_font_percent: DEFAULT_FONT_PERCENT,
             recently_played: Vec::new(),
@@ -268,6 +278,7 @@ mod tests {
             theme: ThemeMode::Light,
             accent_mode: AccentMode::Fixed,
             accent_fixed_index: 3,
+            now_playing_bg: NowPlayingBackground::ColourGradient,
             lyrics_font_style: 4,
             lyrics_font_percent: 135,
             recently_played: vec![RecentEntry {
@@ -298,6 +309,7 @@ mod tests {
         assert_eq!(loaded.theme, ThemeMode::Light);
         assert_eq!(loaded.accent_mode, AccentMode::MatchAlbumArt);
         assert_eq!(loaded.accent_fixed_index, 0);
+        assert_eq!(loaded.now_playing_bg, NowPlayingBackground::BlurCover);
         assert_eq!(loaded.lyrics_font_style, 0);
         assert_eq!(loaded.lyrics_font_percent, DEFAULT_FONT_PERCENT);
     }

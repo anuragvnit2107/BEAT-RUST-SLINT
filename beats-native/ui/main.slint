@@ -62,6 +62,8 @@ export component BeatsWindow inherits Window {
     in property <bool> current-is-favourite: false;
     in property <color> np-bg-start: Theme.np-bg-start-default;
     in property <color> np-bg-end: Theme.np-bg-end-default;
+    in-out property <int> now-playing-bg: 0;
+    in property <image> np-bg-image;
     in property <bool> show-external-toast: false;
 
     in property <bool> is-playing: false;
@@ -156,6 +158,7 @@ export component BeatsWindow inherits Window {
     callback lyrics-font-percent-changed(int);
     callback match-album-art-changed(bool);
     callback accent-swatch-selected(int);
+    callback now-playing-bg-changed(int);
     callback play-library();
     callback play-track(int);
     callback open-album(int);
@@ -228,6 +231,8 @@ export component BeatsWindow inherits Window {
                     is-favourite: root.current-is-favourite;
                     bg-start: root.np-bg-start;
                     bg-end: root.np-bg-end;
+                    bg-mode: root.now-playing-bg;
+                    bg-image: root.np-bg-image;
                     lyrics-lines: root.lyrics-lines;
                     active-lyric-index: root.active-lyric-index;
                     sync-following <=> root.sync-following;
@@ -392,6 +397,7 @@ export component BeatsWindow inherits Window {
                     lyrics-font-percent <=> root.lyrics-font-percent;
                     match-album-art <=> root.match-album-art;
                     selected-swatch <=> root.selected-swatch;
+                    now-playing-bg <=> root.now-playing-bg;
                     view-animation => { root.show-about = true; }
                     toggle-theme => {
                         Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
@@ -414,6 +420,7 @@ export component BeatsWindow inherits Window {
                         Theme.fixed-accent-index = idx;
                         root.accent-swatch-selected(idx);
                     }
+                    now-playing-bg-changed(mode) => { root.now-playing-bg-changed(mode); }
                 }
 
                 // Non-blocking error/status notice above the bottom player bar

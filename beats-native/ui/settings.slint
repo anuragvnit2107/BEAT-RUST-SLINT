@@ -355,6 +355,7 @@ export component SettingsView inherits Flickable {
     callback lyrics-font-percent-changed(int);
     callback match-album-art-changed(bool);
     callback accent-swatch-selected(int);
+    callback now-playing-bg-changed(int);
 
     // Offline library folder state (persisted in state.json).
     in property <string> music-folder: "";
@@ -393,6 +394,7 @@ export component SettingsView inherits Flickable {
     // Appearance state (synced with Theme global and persisted in state.json).
     in-out property <bool> match-album-art: true;
     in-out property <int> selected-swatch: 0;
+    in-out property <int> now-playing-bg: 0; // 0 = Blur cover, 1 = Colour gradient
 
     property <float> font-slider-ratio: max(0.0, min(1.0, (root.lyrics-font-percent - 80.0) / 80.0));
     property <string> preview-font-family:
@@ -1602,6 +1604,116 @@ export component SettingsView inherits Flickable {
                                                 font-size: 12.5px;
                                                 font-weight: 700;
                                                 color: Theme.text-primary;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        Hairline {}
+                    }
+
+                    // Row 2b: Now Playing background (Blur cover / Colour gradient)
+                    HorizontalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            Text {
+                                text: "Now Playing background";
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                            }
+
+                            Text {
+                                text: "Blur the current album cover or use a two-stop dominant colour gradient.";
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                height: 38px;
+                                width: npbg-seg.preferred-width;
+                                border-radius: 10px;
+                                background: Theme.bg-segment;
+
+                                npbg-seg := HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 4px;
+
+                                    Rectangle {
+                                        height: 30px;
+                                        width: blur-opt.preferred-width;
+                                        border-radius: 7px;
+                                        background: root.now-playing-bg == 0 ? Theme.bg-segment-on : transparent;
+
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if root.now-playing-bg != 0 {
+                                                    root.now-playing-bg = 0;
+                                                    root.now-playing-bg-changed(0);
+                                                }
+                                            }
+                                        }
+
+                                        blur-opt := HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: "Blur cover";
+                                                font-size: 12.5px;
+                                                font-weight: root.now-playing-bg == 0 ? 700 : 500;
+                                                color: root.now-playing-bg == 0 ? Theme.text-primary : Theme.text-secondary;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 30px;
+                                        width: grad-opt.preferred-width;
+                                        border-radius: 7px;
+                                        background: root.now-playing-bg == 1 ? Theme.bg-segment-on : transparent;
+
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if root.now-playing-bg != 1 {
+                                                    root.now-playing-bg = 1;
+                                                    root.now-playing-bg-changed(1);
+                                                }
+                                            }
+                                        }
+
+                                        grad-opt := HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: "Colour gradient";
+                                                font-size: 12.5px;
+                                                font-weight: root.now-playing-bg == 1 ? 700 : 500;
+                                                color: root.now-playing-bg == 1 ? Theme.text-primary : Theme.text-secondary;
                                                 vertical-alignment: center;
                                             }
                                         }

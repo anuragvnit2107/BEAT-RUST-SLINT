@@ -24,8 +24,8 @@ use slint::{
 
 use covers::{
     default_cache_dir, extract_cover_palette, fallback_index_for_album, lighten_rgb,
-    load_cached_thumbnail_rgba, CoverPalette, FallbackCovers, Rgb, ThumbnailMemoryCache,
-    THUMB_SIZE,
+    load_cached_thumbnail_rgba, BlurredBgCache, CoverPalette, FallbackCovers, Rgb,
+    ThumbnailMemoryCache, THUMB_SIZE,
 };
 use library::{compute_grid_columns, Library, SongRecord};
 use lyrics::{
@@ -37,8 +37,8 @@ use playback::{format_time, PlaybackEngine, PlaybackStatus, RepeatMode, TrackInf
 use playlists::PlaylistStore;
 use scanner::{find_duplicate_groups, format_file_size, scan_lyrics_folder};
 use state::{
-    AccentMode, AppState, ThemeMode, MAX_ACCENT_INDEX, MAX_FONT_PERCENT, MAX_FONT_STYLE_INDEX,
-    MIN_FONT_PERCENT,
+    AccentMode, AppState, NowPlayingBackground, ThemeMode, MAX_ACCENT_INDEX, MAX_FONT_PERCENT,
+    MAX_FONT_STYLE_INDEX, MIN_FONT_PERCENT,
 };
 use text::decode_html_entities;
 
@@ -47,8 +47,10 @@ slint::include_modules!();
 struct AppRuntime {
     fallback_covers: FallbackCovers,
     fallback_images: Vec<slint::Image>,
+    fallback_blur_images: Vec<slint::Image>,
     cover_cache_dir: Option<PathBuf>,
     thumb_cache: ThumbnailMemoryCache,
+    blurred_bg_cache: BlurredBgCache,
     lrc_index: HashMap<String, PathBuf>,
     active_song_path: Option<PathBuf>,
     active_song_title: String,
@@ -79,13 +81,22 @@ impl AppRuntime {
                 slint::Image::from_rgba8(buf)
             })
             .collect();
+        let fallback_blur_images: Vec<slint::Image> = (0..covers::FALLBACK_COUNT as u8)
+            .map(|i| {
+                let (raw, w, h) = fallback_covers.blurred_rgba(i);
+                let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(raw, w, h);
+                slint::Image::from_rgba8(buf)
+            })
+            .collect();
         let active_palette = fallback_covers.palette(0);
 
         Self {
             fallback_covers,
             fallback_images,
+            fallback_blur_images,
             cover_cache_dir: default_cache_dir(),
             thumb_cache: ThumbnailMemoryCache::new(96),
+            blurred_bg_cache: BlurredBgCache::new(12),
             lrc_index: HashMap::new(),
             active_song_path: None,
             active_song_title: String::new(),
@@ -115,6 +126,24 @@ impl AppRuntime {
         let idx = (fallback_idx as usize) % self.fallback_images.len().max(1);
         self.fallback_images[idx].clone()
     }
+
+    fn resolve_blurred_bg_image(
+        &mut self,
+        has_real: bool,
+        cache_key: &str,
+        fallback_idx: u8,
+        raw_thumb: Option<&[u8]>,
+    ) -> slint::Image {
+        if has_real {
+            if let Some(dir) = self.cover_cache_dir.as_deref() {
+                if let Some(img) = self.blurred_bg_cache.get_or_build(dir, cache_key, raw_thumb) {
+                    return img;
+                }
+            }
+        }
+        let idx = (fallback_idx as usize) % self.fallback_blur_images.len().max(1);
+        self.fallback_blur_images[idx].clone()
+    }
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -130,6 +159,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // Load persisted state BEFORE first frame so the UI never flashes defaults.
     let app_state = Rc::new(RefCell::new(AppState::load()));
     apply_state_to_ui(&window, &app_state.borrow());
+    if let Some(default_blur) = runtime.borrow().fallback_blur_images.first().cloned() {
+        window.set_np_bg_image(default_blur);
+    }
 
     let initial_music = app_state.borrow().music_folder.clone();
     let initial_lyrics = app_state.borrow().lyrics_folder.clone();
@@ -242,6 +274,32 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = state.borrow_mut();
             s.accent_mode = AccentMode::Fixed;
             s.accent_fixed_index = clamped as u8;
+            save_state_or_banner(&w, &s);
+        });
+    }
+
+    // Now Playing background mode (0 = Blur cover, 1 = Colour gradient)
+    {
+        let weak = window.as_weak();
+        let state = Rc::clone(&app_state);
+        window.on_now_playing_bg_changed(move |mode| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let bg = if mode == 1 {
+                NowPlayingBackground::ColourGradient
+            } else {
+                NowPlayingBackground::BlurCover
+            };
+            let ui_mode = if bg == NowPlayingBackground::ColourGradient {
+                1
+            } else {
+                0
+            };
+            w.set_now_playing_bg(ui_mode);
+
+            let mut s = state.borrow_mut();
+            s.now_playing_bg = bg;
             save_state_or_banner(&w, &s);
         });
     }
@@ -1226,18 +1284,22 @@ fn on_track_started(
         }
     };
 
-    let (cover_img, palette) = {
+    let (cover_img, blur_bg_img, palette) = {
         let mut r = runtime.borrow_mut();
         let img = r.resolve_cover_image(has_real, &cache_key, fb_idx);
-        let pal = if has_real {
+        let raw_thumb = if has_real {
             r.cover_cache_dir
                 .as_deref()
                 .and_then(|dir| load_cached_thumbnail_rgba(dir, &cache_key))
-                .map(|raw| extract_cover_palette(&raw))
-                .unwrap_or_else(|| r.fallback_covers.palette(fb_idx))
         } else {
-            r.fallback_covers.palette(fb_idx)
+            None
         };
+        let pal = raw_thumb
+            .as_deref()
+            .map(extract_cover_palette)
+            .unwrap_or_else(|| r.fallback_covers.palette(fb_idx));
+        let blur_img =
+            r.resolve_blurred_bg_image(has_real, &cache_key, fb_idx, raw_thumb.as_deref());
 
         r.active_song_path = Some(track.path.clone());
         r.active_song_title = title.clone();
@@ -1249,13 +1311,14 @@ fn on_track_started(
         if track.external_file {
             r.external_toast_ticks = 15; // 15 * 200ms = 3.0s
         }
-        (img, pal)
+        (img, blur_img, pal)
     };
 
     window.set_current_title(title.into());
     window.set_current_artist(artist.into());
     window.set_current_album(album.into());
     window.set_current_cover(cover_img);
+    window.set_np_bg_image(blur_bg_img);
     window.set_has_current_cover(true);
     window.set_current_has_real_cover(has_real);
     window.set_show_external_toast(track.external_file);
@@ -1378,6 +1441,10 @@ fn apply_state_to_ui(window: &BeatsWindow, state: &AppState) {
 
     window.set_match_album_art(match_art);
     window.set_selected_swatch(fixed_index);
+    window.set_now_playing_bg(match state.now_playing_bg {
+        NowPlayingBackground::BlurCover => 0,
+        NowPlayingBackground::ColourGradient => 1,
+    });
     window.set_lyrics_font_style(state.lyrics_font_style.min(MAX_FONT_STYLE_INDEX) as i32);
     window.set_lyrics_font_percent(
         state
@@ -1399,6 +1466,7 @@ fn refresh_music_folder(
     if folder.is_empty() {
         *library.borrow_mut() = Library::default();
         runtime.borrow_mut().thumb_cache.clear();
+        runtime.borrow_mut().blurred_bg_cache.clear();
         window.set_music_folder_missing(false);
         window.set_music_count(0);
         window.set_song_count(0);
