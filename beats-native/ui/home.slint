@@ -66,7 +66,7 @@ component RecentCard inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 source: root.track.cover;
-                image-fit: cover;
+                image-fit: ImageFit.cover;
             }
 
             if !root.track.has-cover : CoverFallback {
@@ -120,7 +120,7 @@ component AlbumCard inherits Rectangle {
             width: parent.width;
             height: parent.height;
             source: root.album.cover;
-            image-fit: cover;
+            image-fit: ImageFit.cover;
         }
 
         if !root.album.has-cover : CoverFallback {
@@ -143,7 +143,7 @@ export component HomeView inherits Flickable {
     callback play-track(int);
     callback open-album(int);
 
-    viewport-width: self.width;
+    content-width: self.width;
 
     VerticalLayout {
         padding-top: 28px;
@@ -232,8 +232,8 @@ export component HomeView inherits Flickable {
 
             if root.recently-played.length > 0 : Flickable {
                 height: 196px;
-                viewport-height: self.height;
-                viewport-width: recent-row.preferred-width;
+                content-height: self.height;
+                content-width: recent-row.preferred-width;
 
                 recent-row := HorizontalLayout {
                     spacing: 14px;
@@ -265,8 +265,8 @@ export component HomeView inherits Flickable {
 
             if root.favourites.length > 0 : Flickable {
                 height: 196px;
-                viewport-height: self.height;
-                viewport-width: fav-row.preferred-width;
+                content-height: self.height;
+                content-width: fav-row.preferred-width;
 
                 fav-row := HorizontalLayout {
                     spacing: 14px;
@@ -311,8 +311,8 @@ export component HomeView inherits Flickable {
 
             if root.albums.length > 0 : Flickable {
                 height: 216px;
-                viewport-height: self.height;
-                viewport-width: album-row.preferred-width;
+                content-height: self.height;
+                content-width: album-row.preferred-width;
 
                 album-row := HorizontalLayout {
                     spacing: 16px;

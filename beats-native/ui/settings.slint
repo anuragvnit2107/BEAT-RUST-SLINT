@@ -414,7 +414,7 @@ export component SettingsView inherits Flickable {
         : 0px;
     property <length> preview-font-size: 19px * (root.lyrics-font-percent / 100.0);
 
-    viewport-width: self.width;
+    content-width: self.width;
 
     VerticalLayout {
         padding-top: 28px;
@@ -1175,8 +1175,8 @@ export component SettingsView inherits Flickable {
                         if root.songs-with-lyrics.length > 0 : Flickable {
                             width: parent.width;
                             height: parent.height;
-                            viewport-width: self.width;
-                            viewport-height: lyrics-list.preferred-height;
+                            content-width: self.width;
+                            content-height: lyrics-list.preferred-height;
 
                             lyrics-list := VerticalLayout {
                                 for item[idx] in root.songs-with-lyrics : SongLyricRow {
@@ -1314,8 +1314,8 @@ export component SettingsView inherits Flickable {
                             Flickable {
                                 width: parent.width;
                                 height: parent.height;
-                                viewport-width: self.width;
-                                viewport-height: dup-list.preferred-height;
+                                content-width: self.width;
+                                content-height: dup-list.preferred-height;
 
                                 dup-list := VerticalLayout {
                                     for row in root.duplicate-rows : VerticalLayout {
