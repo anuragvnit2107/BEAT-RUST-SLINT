@@ -55,9 +55,7 @@ export component Headphones inherits Rectangle {
         background: cup-color;
         border-width: 1px;
         border-color: dark ? #c8e1f566 : #ffffff66;
-        rotation-angle: -14deg;
-        rotation-origin-x: 8.5px;
-        rotation-origin-y: 19.8px;
+        transform-rotation: -14deg;
     }
 
     // Right earcup
@@ -70,9 +68,7 @@ export component Headphones inherits Rectangle {
         background: cup-color;
         border-width: 1px;
         border-color: dark ? #c8e1f566 : #ffffff66;
-        rotation-angle: 14deg;
-        rotation-origin-x: 8.5px;
-        rotation-origin-y: 19.8px;
+        transform-rotation: 14deg;
     }
 }
 
@@ -113,8 +109,8 @@ export component BeatsLogo inherits Rectangle {
         opacity: 0.85;
         background: @radial-gradient(circle,
             #00d8ff 0%, #2867ff 30%, #d04bff 50%, #ff4d8d 68%, transparent 100%);
-        rotation-angle: root.spin ? 28deg : -15deg;
-        animate rotation-angle { duration: 3.5s; easing: ease-in-out; }
+        transform-rotation: root.spin ? 28deg : -15deg;
+        animate transform-rotation { duration: 3.5s; easing: ease-in-out; }
     }
 
     Rectangle {
@@ -126,8 +122,8 @@ export component BeatsLogo inherits Rectangle {
         opacity: 0.85;
         background: @radial-gradient(circle,
             #00d8ff 0%, #2867ff 30%, #d04bff 50%, #ff4d8d 68%, transparent 100%);
-        rotation-angle: root.spin ? 208deg : 165deg;
-        animate rotation-angle { duration: 3.5s; easing: ease-in-out; }
+        transform-rotation: root.spin ? 208deg : 165deg;
+        animate transform-rotation { duration: 3.5s; easing: ease-in-out; }
     }
 
     // Sweeping glass sheen
