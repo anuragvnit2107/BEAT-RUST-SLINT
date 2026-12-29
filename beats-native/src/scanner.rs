@@ -318,6 +318,8 @@ mod tests {
         fs::write(dir.path.join("song1.lrc"), b"").unwrap();
         fs::write(dir.path.join("song2.LRC"), b"").unwrap();
         fs::write(dir.path.join("song3.txt"), b"").unwrap();
+        fs::write(dir.path.join("beats-playlists.json"), b"{}").unwrap();
+        fs::write(dir.path.join("beats-playlists.bak.json"), b"{}").unwrap();
         fs::write(sub.join("ignored_nested.lrc"), b"").unwrap();
 
         let result = scan_lyrics_folder(&dir.path);

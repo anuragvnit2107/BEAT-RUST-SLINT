@@ -1,6 +1,6 @@
 [package]
 name = "beats-native"
-version = "4.1.0"
+version = "5.0.0"
 edition = "2021"
 description = "Beats — offline Windows 11 music player with synced lyrics (Rust + Slint)"
 authors = ["Beats"]
@@ -30,18 +30,21 @@ rodio = { version = "=0.23.0", default-features = false, features = [
     "symphonia-aac",
 ] }
 
-# Native OS folder picker dialog (MIT).
+# Native OS folder and file picker dialogs (MIT).
 rfd = "=0.18.0"
 
-# Serialization for %APPDATA%\com.beats.player\state.json (MIT OR Apache-2.0).
+# Serialization for %APPDATA%\com.beats.player\state.json and beats-playlists.json (MIT OR Apache-2.0).
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 
 # Platform config directory resolution (%APPDATA% on Windows) (MIT OR Apache-2.0).
 dirs = "=7.0.0"
 
-# Audio metadata & tag reading for MP3, FLAC, M4A, OGG, WAV, Opus (MIT OR Apache-2.0).
+# Audio metadata & tag reading for MP3, FLAC, M4A, OGG, WAV, Opus (MIT OR Apache-2.0, MSRV 1.89.0).
 lofty = "=0.26.0"
+
+# Image decoding, thumbnail resizing, and dominant colour sampling (MIT OR Apache-2.0, MSRV 1.88.0).
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 
 [build-dependencies]
 # Compiles .slint UI files into native Rust code at build time.

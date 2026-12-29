@@ -10,6 +10,9 @@ use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::{Accessor, TagType};
 
+use crate::covers::{
+    cover_cache_key, extract_and_cache_cover, fallback_index_for_album, CoverExtractStatus,
+};
 use crate::text::decode_html_entities;
 
 const MUSIC_EXTENSIONS: &[&str] = &["mp3", "flac", "m4a", "wav", "ogg", "opus"];
@@ -32,6 +35,9 @@ pub struct SongRecord {
     pub artist: String,
     pub album: String,
     pub duration_secs: u64,
+    pub has_real_cover: bool,
+    pub cover_cache_key: String,
+    pub fallback_index: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +45,9 @@ pub struct AlbumGroup {
     pub title: String,
     pub artist: String,
     pub song_indices: Vec<usize>,
+    pub has_real_cover: bool,
+    pub cover_cache_key: String,
+    pub fallback_index: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,13 +85,24 @@ pub struct Library {
     pub empty_title_count: usize,
     /// First `MAX_UNREADABLE_PATHS_SHOWN` paths for files that failed to open/parse.
     pub unreadable_paths: Vec<String>,
+    /// Songs using an extracted/cached embedded front cover.
+    pub real_cover_count: usize,
+    /// Songs falling back to one of the 7 embedded abstract covers.
+    pub fallback_cover_count: usize,
+    /// Embedded cover extraction/decode errors encountered during scan.
+    pub cover_error_count: usize,
 }
 
 impl Library {
     /// Scans `root` recursively for supported audio files in deterministic sorted order,
     /// reads tags with `lofty` using explicit priority ordering, records diagnostic counts,
     /// skips unreadable files without crashing, sorts songs by title, and groups albums/artists.
+    #[cfg(test)]
     pub fn scan(root: &Path) -> Self {
+        Self::scan_with_covers(root, None)
+    }
+
+    pub fn scan_with_covers(root: &Path, cover_cache_dir: Option<&Path>) -> Self {
         if !root.exists() || !root.is_dir() {
             return Self::default();
         }
@@ -139,6 +159,61 @@ impl Library {
         lib.scanned_files = scanned_files;
         lib.no_tag_count = no_tag_count;
         lib.empty_title_count = empty_title_count;
+
+        // Extract one 256px PNG thumbnail per album into cover_cache_dir.
+        if let Some(cache_dir) = cover_cache_dir {
+            let mut real_count = 0usize;
+            let mut fallback_count = 0usize;
+            let mut error_count = 0usize;
+
+            for album in &mut lib.albums {
+                let key = cover_cache_key(&album.title, &album.artist);
+                let fb_idx = fallback_index_for_album(&album.title, &album.artist);
+                let mut found_real = false;
+                let mut saw_error = false;
+
+                for &song_idx in &album.song_indices {
+                    let song_path = &lib.songs[song_idx].path;
+                    match extract_and_cache_cover(song_path, cache_dir, &key) {
+                        CoverExtractStatus::Extracted | CoverExtractStatus::AlreadyCached => {
+                            found_real = true;
+                            break;
+                        }
+                        CoverExtractStatus::Error => {
+                            saw_error = true;
+                        }
+                        CoverExtractStatus::NoPicture => {}
+                    }
+                }
+
+                if !found_real && saw_error {
+                    error_count += 1;
+                }
+
+                album.has_real_cover = found_real;
+                album.cover_cache_key = key.clone();
+                album.fallback_index = fb_idx;
+
+                for &song_idx in &album.song_indices {
+                    let song = &mut lib.songs[song_idx];
+                    song.has_real_cover = found_real;
+                    song.cover_cache_key = key.clone();
+                    song.fallback_index = fb_idx;
+                    if found_real {
+                        real_count += 1;
+                    } else {
+                        fallback_count += 1;
+                    }
+                }
+            }
+
+            lib.real_cover_count = real_count;
+            lib.fallback_cover_count = fallback_count;
+            lib.cover_error_count = error_count;
+        } else {
+            lib.fallback_cover_count = lib.songs.len();
+        }
+
         lib
     }
 
@@ -170,6 +245,9 @@ impl Library {
             no_tag_count: 0,
             empty_title_count: 0,
             unreadable_paths,
+            real_cover_count: 0,
+            fallback_cover_count: 0,
+            cover_error_count: 0,
         }
     }
 
@@ -270,6 +348,9 @@ pub fn read_song_tags_detailed(path: &Path) -> Option<TagReadResult> {
         let album = pick_field_by_priority(&album_candidates)
             .unwrap_or_else(|| "Unknown Album".to_owned());
 
+        let fallback_index = fallback_index_for_album(&album, &artist);
+        let cache_key = cover_cache_key(&album, &artist);
+
         Some(TagReadResult {
             song: SongRecord {
                 path: path.to_path_buf(),
@@ -277,6 +358,9 @@ pub fn read_song_tags_detailed(path: &Path) -> Option<TagReadResult> {
                 artist,
                 album,
                 duration_secs,
+                has_real_cover: false,
+                cover_cache_key: cache_key,
+                fallback_index,
             },
             outcome,
         })
@@ -311,13 +395,31 @@ fn group_albums(songs: &[SongRecord]) -> Vec<AlbumGroup> {
             } else {
                 "Various Artists".to_owned()
             };
+            let fallback_index = fallback_index_for_album(&title, &artist);
+            let cover_cache_key = cover_cache_key(&title, &artist);
             AlbumGroup {
                 title,
                 artist,
                 song_indices,
+                has_real_cover: false,
+                cover_cache_key,
+                fallback_index,
             }
         })
         .collect()
+}
+
+/// Computes a uniform grid column count from available viewport width.
+pub fn compute_grid_columns(available_width_px: f32) -> usize {
+    if available_width_px >= 1240.0 {
+        5
+    } else if available_width_px >= 960.0 {
+        4
+    } else if available_width_px >= 700.0 {
+        3
+    } else {
+        2
+    }
 }
 
 fn group_artists(songs: &[SongRecord]) -> Vec<ArtistGroup> {
@@ -523,6 +625,9 @@ mod tests {
                 artist: "A.R. Rahman".to_owned(),
                 album: "Rockstar".to_owned(),
                 duration_secs: 470,
+                has_real_cover: false,
+                cover_cache_key: "a".to_owned(),
+                fallback_index: 0,
             },
             SongRecord {
                 path: PathBuf::from("b.mp3"),
@@ -530,6 +635,9 @@ mod tests {
                 artist: "Indie Band".to_owned(),
                 album: "Morning Light".to_owned(),
                 duration_secs: 200,
+                has_real_cover: false,
+                cover_cache_key: "b".to_owned(),
+                fallback_index: 1,
             },
         ];
         let lib = Library::from_songs(true, songs, 0, Vec::new());
@@ -549,6 +657,9 @@ mod tests {
                 artist: format!("Artist {}", i % 25),
                 album: format!("Album {}", i % 50),
                 duration_secs: 180,
+                has_real_cover: false,
+                cover_cache_key: format!("{i}"),
+                fallback_index: (i % 7) as u8,
             })
             .collect();
 
@@ -559,5 +670,13 @@ mod tests {
         assert_eq!(lib_a.albums.len(), 50);
         assert_eq!(lib_a.artists.len(), 25);
         assert_eq!(lib_a, lib_b);
+    }
+
+    #[test]
+    fn grid_column_count_scales_with_width() {
+        assert_eq!(compute_grid_columns(500.0), 2);
+        assert_eq!(compute_grid_columns(760.0), 3);
+        assert_eq!(compute_grid_columns(1024.0), 4);
+        assert_eq!(compute_grid_columns(1400.0), 5);
     }
 }

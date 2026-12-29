@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::playlists::Playlist;
+
 pub const STATE_VERSION: u32 = 1;
 pub const APP_DIR_NAME: &str = "com.beats.player";
 pub const STATE_FILE_NAME: &str = "state.json";
@@ -12,6 +14,13 @@ pub const MAX_FONT_STYLE_INDEX: u8 = 5;
 pub const MIN_FONT_PERCENT: u16 = 80;
 pub const MAX_FONT_PERCENT: u16 = 160;
 pub const DEFAULT_FONT_PERCENT: u16 = 145;
+pub const RECENT_LIMIT: usize = 50;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentEntry {
+    pub path: String,
+    pub played_at: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -40,6 +49,9 @@ pub struct AppState {
     pub accent_fixed_index: u8,
     pub lyrics_font_style: u8,
     pub lyrics_font_percent: u16,
+    pub recently_played: Vec<RecentEntry>,
+    pub favourites: Vec<String>,
+    pub playlists: Vec<Playlist>,
 }
 
 impl Default for AppState {
@@ -53,6 +65,9 @@ impl Default for AppState {
             accent_fixed_index: 0,
             lyrics_font_style: 0,
             lyrics_font_percent: DEFAULT_FONT_PERCENT,
+            recently_played: Vec::new(),
+            favourites: Vec::new(),
+            playlists: Vec::new(),
         }
     }
 }
@@ -68,6 +83,53 @@ impl AppState {
         self.lyrics_font_percent = self
             .lyrics_font_percent
             .clamp(MIN_FONT_PERCENT, MAX_FONT_PERCENT);
+        self.recently_played.truncate(RECENT_LIMIT);
+    }
+
+    /// Records a song at the top of Recently Played (unique by path, newest first, max 50).
+    pub fn record_recent(&mut self, path: &str, played_at: u64) {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.recently_played
+            .retain(|entry| !entry.path.eq_ignore_ascii_case(trimmed));
+        self.recently_played.insert(
+            0,
+            RecentEntry {
+                path: trimmed.to_owned(),
+                played_at,
+            },
+        );
+        self.recently_played.truncate(RECENT_LIMIT);
+    }
+
+    pub fn is_favourite(&self, path: &str) -> bool {
+        let trimmed = path.trim();
+        !trimmed.is_empty()
+            && self
+                .favourites
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(trimmed))
+    }
+
+    /// Toggles favourite state for `path`. Returns the new favourite state.
+    pub fn toggle_favourite(&mut self, path: &str) -> bool {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if let Some(pos) = self
+            .favourites
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(trimmed))
+        {
+            self.favourites.remove(pos);
+            false
+        } else {
+            self.favourites.push(trimmed.to_owned());
+            true
+        }
     }
 
     /// Resolves `%APPDATA%\com.beats.player\state.json` on Windows (platform config dir elsewhere).
@@ -208,6 +270,12 @@ mod tests {
             accent_fixed_index: 3,
             lyrics_font_style: 4,
             lyrics_font_percent: 135,
+            recently_played: vec![RecentEntry {
+                path: r"D:\Music\song.mp3".to_owned(),
+                played_at: 1700000001,
+            }],
+            favourites: vec![r"D:\Music\song.mp3".to_owned()],
+            playlists: Vec::new(),
         };
 
         original.save_to_path(&path).expect("save state");
@@ -263,5 +331,46 @@ mod tests {
 
         let loaded = AppState::load_from_path(&path);
         assert_eq!(loaded, first);
+    }
+
+    #[test]
+    fn recent_list_keeps_limit_50_newest_first_without_duplicates() {
+        let mut state = AppState::default();
+        for i in 0..65u64 {
+            state.record_recent(&format!(r"D:\Music\track_{i}.mp3"), 1000 + i);
+        }
+        assert_eq!(state.recently_played.len(), RECENT_LIMIT);
+        assert_eq!(state.recently_played[0].path, r"D:\Music\track_64.mp3");
+
+        // Re-playing an older track moves it to the top with no duplicate.
+        state.record_recent(r"D:\Music\track_20.mp3", 2000);
+        assert_eq!(state.recently_played.len(), RECENT_LIMIT);
+        assert_eq!(state.recently_played[0].path, r"D:\Music\track_20.mp3");
+        assert_eq!(
+            state
+                .recently_played
+                .iter()
+                .filter(|e| e.path == r"D:\Music\track_20.mp3")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn favourites_toggle_round_trip() {
+        let dir = TempDir::new("fav_round_trip");
+        let path = dir.path.join("state.json");
+        let mut state = AppState::default();
+        let song = r"D:\Music\fav.mp3";
+
+        assert!(!state.is_favourite(song));
+        assert!(state.toggle_favourite(song));
+        assert!(state.is_favourite(song));
+        state.save_to_path(&path).unwrap();
+
+        let mut loaded = AppState::load_from_path(&path);
+        assert!(loaded.is_favourite(song));
+        assert!(!loaded.toggle_favourite(song));
+        assert!(!loaded.is_favourite(song));
     }
 }
