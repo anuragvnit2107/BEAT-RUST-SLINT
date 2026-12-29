@@ -58,7 +58,10 @@ export component BeatsWindow inherits Window {
     in-out property <string> music-folder: "";
     in-out property <int> music-count: 0;
     in-out property <bool> music-folder-missing: false;
+    in-out property <int> scanned-files: 0;
     in-out property <int> unreadable-count: 0;
+    in-out property <int> no-tag-count: 0;
+    in-out property <int> empty-title-count: 0;
     in-out property <[string]> unreadable-paths;
     in-out property <string> lyrics-folder: "";
     in-out property <int> lyrics-count: 0;
@@ -212,7 +215,10 @@ export component BeatsWindow inherits Window {
                     music-folder: root.music-folder;
                     music-count: root.music-count;
                     music-folder-missing: root.music-folder-missing;
+                    scanned-files: root.scanned-files;
                     unreadable-count: root.unreadable-count;
+                    no-tag-count: root.no-tag-count;
+                    empty-title-count: root.empty-title-count;
                     unreadable-paths: root.unreadable-paths;
                     lyrics-folder: root.lyrics-folder;
                     lyrics-count: root.lyrics-count;

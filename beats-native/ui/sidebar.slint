@@ -34,14 +34,21 @@ component NavItem inherits Rectangle {
             @children
         }
 
-        Text {
+        Rectangle {
             horizontal-stretch: 1;
-            text: root.label;
-            font-size: Theme.text-nav;
-            font-weight: root.active ? 600 : 500;
-            color: root.active ? Theme.accent : Theme.text-primary;
-            vertical-alignment: center;
-            overflow: elide;
+            height: 38px;
+            clip: true;
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.label;
+                font-size: Theme.text-nav;
+                font-weight: root.active ? 600 : 500;
+                color: root.active ? Theme.accent : Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
 
         if root.show-badge : Text {
@@ -133,6 +140,7 @@ export component Sidebar inherits Rectangle {
                         vertical-alignment: center;
                         single-line: true;
                         edited => { root.search-changed(self.text); }
+                        accepted => { root.search-changed(self.text); }
                     }
                 }
             }

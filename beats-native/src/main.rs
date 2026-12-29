@@ -31,6 +31,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let last_duration = Rc::new(Cell::new(0.0f64));
     let dismissed_error: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let library: Rc<RefCell<Library>> = Rc::new(RefCell::new(Library::default()));
+    let prev_nav_before_search: Rc<RefCell<String>> = Rc::new(RefCell::new("home".to_owned()));
 
     // Load persisted state and scan saved folders BEFORE the first screen is shown,
     // so the UI never flashes default values. Library stays in memory only.
@@ -364,10 +365,12 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Step A: Live sidebar search across title, artist, and album (case-insensitive)
+    // Step A / v4.1: Live sidebar search across title, artist, and album (case-insensitive).
+    // Remembers the screen active before Search so clearing returns there.
     {
         let weak = window.as_weak();
         let lib = Rc::clone(&library);
+        let prev_nav = Rc::clone(&prev_nav_before_search);
         window.on_search_changed(move |query| {
             let Some(w) = weak.upgrade() else {
                 return;
@@ -376,9 +379,20 @@ fn main() -> Result<(), slint::PlatformError> {
             if q.trim().is_empty() {
                 w.set_search_results(ModelRc::from(Rc::new(VecModel::<SongRowItem>::default())));
                 if w.get_active_nav().as_str() == "search" {
-                    w.set_active_nav("home".into());
+                    let target = prev_nav.borrow().clone();
+                    let restore = if target.is_empty() || target == "search" {
+                        "home"
+                    } else {
+                        target.as_str()
+                    };
+                    w.set_active_nav(restore.into());
                 }
                 return;
+            }
+
+            let current_nav = w.get_active_nav().to_string();
+            if current_nav != "search" {
+                *prev_nav.borrow_mut() = current_nav;
             }
 
             let borrowed = lib.borrow();
@@ -554,7 +568,10 @@ fn refresh_music_folder(
         window.set_music_count(0);
         window.set_song_count(0);
         window.set_album_count(0);
+        window.set_scanned_files(0);
         window.set_unreadable_count(0);
+        window.set_no_tag_count(0);
+        window.set_empty_title_count(0);
         window.set_unreadable_paths(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
         clear_library_models(window);
         return;
@@ -567,6 +584,14 @@ fn refresh_music_folder(
         return;
     }
 
+    eprintln!(
+        "Beats scan: scanned={}, readable={}, open/read_errors={}, no_tag={}, empty_title={}",
+        scanned.scanned_files,
+        scanned.songs.len(),
+        scanned.unreadable_count,
+        scanned.no_tag_count,
+        scanned.empty_title_count
+    );
     if scanned.unreadable_count > 0 {
         eprintln!(
             "Beats: skipped {} unreadable file(s) (first {}): {:?}",
@@ -586,7 +611,10 @@ fn refresh_music_folder(
     window.set_music_count(scanned.songs.len() as i32);
     window.set_song_count(scanned.songs.len() as i32);
     window.set_album_count(scanned.albums.len() as i32);
+    window.set_scanned_files(scanned.scanned_files as i32);
     window.set_unreadable_count(scanned.unreadable_count as i32);
+    window.set_no_tag_count(scanned.no_tag_count as i32);
+    window.set_empty_title_count(scanned.empty_title_count as i32);
     window.set_unreadable_paths(ModelRc::from(Rc::new(VecModel::from(bad_paths))));
 
     let all_song_rows: Vec<SongRowItem> = scanned

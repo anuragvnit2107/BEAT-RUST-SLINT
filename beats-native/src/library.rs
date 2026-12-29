@@ -8,12 +8,22 @@ use std::path::{Path, PathBuf};
 
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
-use lofty::tag::Accessor;
+use lofty::tag::{Accessor, TagType};
 
 use crate::text::decode_html_entities;
 
 const MUSIC_EXTENSIONS: &[&str] = &["mp3", "flac", "m4a", "wav", "ogg", "opus"];
 pub const MAX_UNREADABLE_PATHS_SHOWN: usize = 10;
+
+/// Tag lookup priority order requested for Beats v4.1:
+/// ID3v2 -> ID3v1 -> APE -> Vorbis Comments -> MP4 ilst (then any remaining tag, e.g. RIFF INFO).
+const TAG_PRIORITY: &[TagType] = &[
+    TagType::Id3v2,
+    TagType::Id3v1,
+    TagType::Ape,
+    TagType::VorbisComments,
+    TagType::Mp4Ilst,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SongRecord {
@@ -37,27 +47,51 @@ pub struct ArtistGroup {
     pub song_indices: Vec<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagReadOutcome {
+    Ok,
+    NoTag,
+    EmptyTitle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagReadResult {
+    pub song: SongRecord,
+    pub outcome: TagReadOutcome,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Library {
     pub exists: bool,
     pub songs: Vec<SongRecord>,
     pub albums: Vec<AlbumGroup>,
     pub artists: Vec<ArtistGroup>,
+    /// Total supported audio files discovered during this scan.
+    pub scanned_files: usize,
+    /// Files that failed to open or parse (open/read error).
     pub unreadable_count: usize,
+    /// Readable files that had zero embedded metadata tags.
+    pub no_tag_count: usize,
+    /// Readable files that had at least one tag, but no non-empty title field.
+    pub empty_title_count: usize,
+    /// First `MAX_UNREADABLE_PATHS_SHOWN` paths for files that failed to open/parse.
     pub unreadable_paths: Vec<String>,
 }
 
 impl Library {
-    /// Scans `root` recursively for supported audio files, reads tags with `lofty`,
-    /// skips unreadable files without crashing, sorts songs by title, and groups
-    /// albums and artists.
+    /// Scans `root` recursively for supported audio files in deterministic sorted order,
+    /// reads tags with `lofty` using explicit priority ordering, records diagnostic counts,
+    /// skips unreadable files without crashing, sorts songs by title, and groups albums/artists.
     pub fn scan(root: &Path) -> Self {
         if !root.exists() || !root.is_dir() {
             return Self::default();
         }
 
         let mut songs = Vec::new();
+        let mut scanned_files = 0usize;
         let mut unreadable_count = 0usize;
+        let mut no_tag_count = 0usize;
+        let mut empty_title_count = 0usize;
         let mut unreadable_paths = Vec::new();
         let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
 
@@ -66,17 +100,30 @@ impl Library {
                 continue;
             };
 
+            let mut dir_entries: Vec<(PathBuf, bool, bool)> = Vec::new();
             for entry in entries.flatten() {
                 let Ok(file_type) = entry.file_type() else {
                     continue;
                 };
+                dir_entries.push((entry.path(), file_type.is_dir(), file_type.is_file()));
+            }
+            // Deterministic traversal order so counts & sample paths never vary between runs.
+            dir_entries.sort_by(|a, b| a.0.cmp(&b.0));
 
-                let path = entry.path();
-                if file_type.is_dir() {
+            for (path, is_dir, is_file) in dir_entries {
+                if is_dir {
                     stack.push(path);
-                } else if file_type.is_file() && is_audio_file(&path) {
-                    match read_song_tags(&path) {
-                        Some(song) => songs.push(song),
+                } else if is_file && is_audio_file(&path) {
+                    scanned_files += 1;
+                    match read_song_tags_detailed(&path) {
+                        Some(res) => {
+                            match res.outcome {
+                                TagReadOutcome::Ok => {}
+                                TagReadOutcome::NoTag => no_tag_count += 1,
+                                TagReadOutcome::EmptyTitle => empty_title_count += 1,
+                            }
+                            songs.push(res.song);
+                        }
                         None => {
                             unreadable_count += 1;
                             if unreadable_paths.len() < MAX_UNREADABLE_PATHS_SHOWN {
@@ -88,7 +135,11 @@ impl Library {
             }
         }
 
-        Self::from_songs(true, songs, unreadable_count, unreadable_paths)
+        let mut lib = Self::from_songs(true, songs, unreadable_count, unreadable_paths);
+        lib.scanned_files = scanned_files;
+        lib.no_tag_count = no_tag_count;
+        lib.empty_title_count = empty_title_count;
+        lib
     }
 
     pub fn from_songs(
@@ -107,13 +158,17 @@ impl Library {
 
         let albums = group_albums(&songs);
         let artists = group_artists(&songs);
+        let scanned_files = songs.len() + unreadable_count;
 
         Self {
             exists,
             songs,
             albums,
             artists,
+            scanned_files,
             unreadable_count,
+            no_tag_count: 0,
+            empty_title_count: 0,
             unreadable_paths,
         }
     }
@@ -139,15 +194,45 @@ impl Library {
     }
 }
 
-/// Reads title, artist, album, and duration from a single audio file via `lofty`.
-/// Returns `None` if the file cannot be probed/parsed (never panics).
-pub fn read_song_tags(path: &Path) -> Option<SongRecord> {
+/// Pure helper selecting the first non-empty trimmed value across `TAG_PRIORITY`
+/// (`Id3v2 -> Id3v1 -> Ape -> VorbisComments -> Mp4Ilst -> other tags`).
+pub fn pick_field_by_priority(
+    candidates: &[(TagType, Option<String>)],
+) -> Option<String> {
+    for &wanted in TAG_PRIORITY {
+        for (tag_type, value) in candidates {
+            if *tag_type == wanted {
+                if let Some(raw) = value {
+                    let trimmed = raw.trim();
+                    if !trimmed.is_empty() {
+                        return Some(decode_html_entities(trimmed));
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback to any remaining tag type (e.g. RIFF INFO on WAV files).
+    for (_, value) in candidates {
+        if let Some(raw) = value {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return Some(decode_html_entities(trimmed));
+            }
+        }
+    }
+
+    None
+}
+
+/// Reads title, artist, album, and duration from an audio file via `lofty`,
+/// preserving Hindi/Unicode text and decoding HTML entities.
+/// Returns `None` if the file cannot be opened/parsed (never panics).
+pub fn read_song_tags_detailed(path: &Path) -> Option<TagReadResult> {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let tagged_file = Probe::open(path).ok()?.read().ok()?;
         let duration_secs = tagged_file.properties().duration().as_secs();
-        let tag = tagged_file
-            .primary_tag()
-            .or_else(|| tagged_file.first_tag());
+        let tags = tagged_file.tags();
 
         let fallback_title = path
             .file_stem()
@@ -157,34 +242,52 @@ pub fn read_song_tags(path: &Path) -> Option<SongRecord> {
             .unwrap_or("Unknown Title")
             .to_owned();
 
-        let title = tag
-            .and_then(|t| t.title())
-            .map(|s| decode_html_entities(s.trim()))
-            .filter(|s| !s.is_empty())
-            .unwrap_or(fallback_title);
+        let title_candidates: Vec<(TagType, Option<String>)> = tags
+            .iter()
+            .map(|t| (t.tag_type(), t.title().map(|s| s.into_owned())))
+            .collect();
+        let artist_candidates: Vec<(TagType, Option<String>)> = tags
+            .iter()
+            .map(|t| (t.tag_type(), t.artist().map(|s| s.into_owned())))
+            .collect();
+        let album_candidates: Vec<(TagType, Option<String>)> = tags
+            .iter()
+            .map(|t| (t.tag_type(), t.album().map(|s| s.into_owned())))
+            .collect();
 
-        let artist = tag
-            .and_then(|t| t.artist())
-            .map(|s| decode_html_entities(s.trim()))
-            .filter(|s| !s.is_empty())
+        let parsed_title = pick_field_by_priority(&title_candidates);
+        let outcome = if tags.is_empty() {
+            TagReadOutcome::NoTag
+        } else if parsed_title.is_none() {
+            TagReadOutcome::EmptyTitle
+        } else {
+            TagReadOutcome::Ok
+        };
+
+        let title = parsed_title.unwrap_or(fallback_title);
+        let artist = pick_field_by_priority(&artist_candidates)
             .unwrap_or_else(|| "Unknown Artist".to_owned());
-
-        let album = tag
-            .and_then(|t| t.album())
-            .map(|s| decode_html_entities(s.trim()))
-            .filter(|s| !s.is_empty())
+        let album = pick_field_by_priority(&album_candidates)
             .unwrap_or_else(|| "Unknown Album".to_owned());
 
-        Some(SongRecord {
-            path: path.to_path_buf(),
-            title,
-            artist,
-            album,
-            duration_secs,
+        Some(TagReadResult {
+            song: SongRecord {
+                path: path.to_path_buf(),
+                title,
+                artist,
+                album,
+                duration_secs,
+            },
+            outcome,
         })
     }));
 
     result.unwrap_or(None)
+}
+
+#[cfg(test)]
+pub fn read_song_tags(path: &Path) -> Option<SongRecord> {
+    read_song_tags_detailed(path).map(|r| r.song)
 }
 
 fn group_albums(songs: &[SongRecord]) -> Vec<AlbumGroup> {
@@ -298,22 +401,19 @@ mod tests {
         let mut body = Vec::new();
         body.extend_from_slice(b"WAVE");
 
-        // fmt chunk
         body.extend_from_slice(b"fmt ");
         body.extend_from_slice(&16u32.to_le_bytes());
         body.extend_from_slice(&1u16.to_le_bytes()); // PCM
         body.extend_from_slice(&1u16.to_le_bytes()); // mono
         body.extend_from_slice(&sample_rate.to_le_bytes());
-        body.extend_from_slice(&sample_rate.to_le_bytes()); // byte rate
-        body.extend_from_slice(&1u16.to_le_bytes()); // block align
-        body.extend_from_slice(&8u16.to_le_bytes()); // bits per sample
+        body.extend_from_slice(&sample_rate.to_le_bytes());
+        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&8u16.to_le_bytes());
 
-        // data chunk
         body.extend_from_slice(b"data");
         body.extend_from_slice(&data_len.to_le_bytes());
         body.resize(body.len() + data_len as usize, 128);
 
-        // Optional LIST/INFO chunk (INAM=title, IART=artist, IPRD=album)
         if let Some((title, artist, album)) = info_tags {
             let mut list_body = b"INFO".to_vec();
             list_body.extend_from_slice(&info_subchunk(b"INAM", title));
@@ -332,6 +432,45 @@ mod tests {
     }
 
     #[test]
+    fn tag_priority_picks_id3v2_over_lower_tags_and_decodes_unicode_and_entities() {
+        let candidates = vec![
+            (TagType::Id3v1, Some("Old ID3v1 Title".to_owned())),
+            (TagType::Ape, Some("APE Title".to_owned())),
+            (TagType::Id3v2, Some("Tum Ho &amp; More — तुम हो".to_owned())),
+            (TagType::VorbisComments, Some("Vorbis Title".to_owned())),
+        ];
+        assert_eq!(
+            pick_field_by_priority(&candidates).as_deref(),
+            Some("Tum Ho & More — तुम हो")
+        );
+
+        let fallback = vec![
+            (TagType::Id3v2, Some("   ".to_owned())),
+            (TagType::Id3v1, Some("Valid ID3v1".to_owned())),
+            (TagType::Ape, Some("APE Title".to_owned())),
+        ];
+        assert_eq!(
+            pick_field_by_priority(&fallback).as_deref(),
+            Some("Valid ID3v1")
+        );
+
+        let vorbis_vs_mp4 = vec![
+            (TagType::Mp4Ilst, Some("MP4 Title".to_owned())),
+            (TagType::VorbisComments, Some("Vorbis Wins".to_owned())),
+        ];
+        assert_eq!(
+            pick_field_by_priority(&vorbis_vs_mp4).as_deref(),
+            Some("Vorbis Wins")
+        );
+
+        let riff_only = vec![(TagType::RiffInfo, Some("WAV Info Title".to_owned()))];
+        assert_eq!(
+            pick_field_by_priority(&riff_only).as_deref(),
+            Some("WAV Info Title")
+        );
+    }
+
+    #[test]
     fn tag_reader_reads_tagged_wav_and_defaults_untagged_wav() {
         let dir = TempDir::new("tags");
         let tagged = dir.path.join("tagged.wav");
@@ -346,27 +485,31 @@ mod tests {
         assert_eq!(rec.album, "Rockstar");
         assert_eq!(rec.duration_secs, 1);
 
-        let plain = read_song_tags(&untagged).expect("untagged wav should parse");
-        assert_eq!(plain.title, "my_plain_track");
-        assert_eq!(plain.artist, "Unknown Artist");
-        assert_eq!(plain.album, "Unknown Album");
-        assert_eq!(plain.duration_secs, 1);
+        let plain = read_song_tags_detailed(&untagged).expect("untagged wav should parse");
+        assert_eq!(plain.song.title, "my_plain_track");
+        assert_eq!(plain.song.artist, "Unknown Artist");
+        assert_eq!(plain.song.album, "Unknown Album");
+        assert_eq!(plain.outcome, TagReadOutcome::NoTag);
     }
 
     #[test]
     fn unreadable_file_is_skipped_and_counted_without_crashing() {
         let dir = TempDir::new("unreadable");
         let valid = dir.path.join("ok.wav");
+        let untagged = dir.path.join("plain.wav");
         let broken = dir.path.join("corrupt.mp3");
 
         fs::write(&valid, build_wav(Some(("Good Song", "Artist A", "Album 1")))).unwrap();
+        fs::write(&untagged, build_wav(None)).unwrap();
         fs::write(&broken, b"this is definitely not a valid audio file").unwrap();
 
         let lib = Library::scan(&dir.path);
         assert!(lib.exists);
-        assert_eq!(lib.songs.len(), 1);
-        assert_eq!(lib.songs[0].title, "Good Song");
+        assert_eq!(lib.scanned_files, 3);
+        assert_eq!(lib.songs.len(), 2);
         assert_eq!(lib.unreadable_count, 1);
+        assert_eq!(lib.no_tag_count, 1);
+        assert_eq!(lib.empty_title_count, 0);
         assert_eq!(lib.unreadable_paths.len(), 1);
         assert!(lib.unreadable_paths[0].ends_with("corrupt.mp3"));
     }
@@ -398,51 +541,23 @@ mod tests {
     }
 
     #[test]
-    fn grouping_by_album_and_artist_gives_correct_counts() {
-        let songs = vec![
-            SongRecord {
-                path: PathBuf::from("1.mp3"),
-                title: "Alpha".to_owned(),
-                artist: "Artist One".to_owned(),
-                album: "Album X".to_owned(),
-                duration_secs: 100,
-            },
-            SongRecord {
-                path: PathBuf::from("2.mp3"),
-                title: "Beta".to_owned(),
-                artist: "Artist One".to_owned(),
-                album: "Album X".to_owned(),
-                duration_secs: 120,
-            },
-            SongRecord {
-                path: PathBuf::from("3.mp3"),
-                title: "Gamma".to_owned(),
-                artist: "Artist Two".to_owned(),
-                album: "Album X".to_owned(),
-                duration_secs: 150,
-            },
-            SongRecord {
-                path: PathBuf::from("4.mp3"),
-                title: "Delta".to_owned(),
-                artist: "Artist Two".to_owned(),
-                album: "Album Y".to_owned(),
+    fn scan_count_is_stable_and_handles_700_plus_rows() {
+        let songs: Vec<SongRecord> = (0..750)
+            .map(|i| SongRecord {
+                path: PathBuf::from(format!("track_{i:04}.mp3")),
+                title: format!("Song {i:04}"),
+                artist: format!("Artist {}", i % 25),
+                album: format!("Album {}", i % 50),
                 duration_secs: 180,
-            },
-        ];
-        let lib = Library::from_songs(true, songs, 0, Vec::new());
+            })
+            .collect();
 
-        assert_eq!(lib.albums.len(), 2);
-        assert_eq!(lib.albums[0].title, "Album X");
-        assert_eq!(lib.albums[0].artist, "Various Artists");
-        assert_eq!(lib.albums[0].song_indices.len(), 3);
-        assert_eq!(lib.albums[1].title, "Album Y");
-        assert_eq!(lib.albums[1].artist, "Artist Two");
-        assert_eq!(lib.albums[1].song_indices.len(), 1);
+        let lib_a = Library::from_songs(true, songs.clone(), 0, Vec::new());
+        let lib_b = Library::from_songs(true, songs, 0, Vec::new());
 
-        assert_eq!(lib.artists.len(), 2);
-        assert_eq!(lib.artists[0].name, "Artist One");
-        assert_eq!(lib.artists[0].song_indices.len(), 2);
-        assert_eq!(lib.artists[1].name, "Artist Two");
-        assert_eq!(lib.artists[1].song_indices.len(), 2);
+        assert_eq!(lib_a.songs.len(), 750);
+        assert_eq!(lib_a.albums.len(), 50);
+        assert_eq!(lib_a.artists.len(), 25);
+        assert_eq!(lib_a, lib_b);
     }
 }

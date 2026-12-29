@@ -1,3 +1,4 @@
+import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
 import { CoverFallback } from "logo.slint";
 
@@ -61,47 +62,98 @@ component BackPillButton inherits Rectangle {
     }
 }
 
+// Fixed, identically computed column geometry shared by header and every row:
+//   left padding: 16px, right padding: 16px, 3 gaps: 3 * 12px = 36px (total 68px)
+//   Time: 56px fixed
+//   Artist: 25% of content width
+//   Album: 25% of content width
+//   Title: remaining flexible width (~50% - 56px)
 component SongListHeader inherits Rectangle {
+    in property <length> row-width: self.width;
+
+    property <length> content-w: max(200px, root.row-width - 68px);
+    property <length> time-w: 56px;
+    property <length> artist-w: content-w * 0.25;
+    property <length> album-w: content-w * 0.25;
+    property <length> title-w: max(80px, content-w - artist-w - album-w - time-w);
+
     height: 34px;
     background: Theme.bg-card-inset;
 
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 12px;
+    Rectangle {
+        x: 16px;
+        y: 0px;
+        width: root.title-w;
+        height: parent.height;
+        clip: true;
 
         Text {
-            horizontal-stretch: 3;
+            width: parent.width;
+            height: parent.height;
             text: "Title";
             font-size: Theme.text-caption;
             font-weight: 700;
             color: Theme.text-muted;
             vertical-alignment: center;
+            overflow: elide;
         }
+    }
+
+    Rectangle {
+        x: 16px + root.title-w + 12px;
+        y: 0px;
+        width: root.artist-w;
+        height: parent.height;
+        clip: true;
+
         Text {
-            horizontal-stretch: 2;
+            width: parent.width;
+            height: parent.height;
             text: "Artist";
             font-size: Theme.text-caption;
             font-weight: 700;
             color: Theme.text-muted;
             vertical-alignment: center;
+            overflow: elide;
         }
+    }
+
+    Rectangle {
+        x: 16px + root.title-w + 12px + root.artist-w + 12px;
+        y: 0px;
+        width: root.album-w;
+        height: parent.height;
+        clip: true;
+
         Text {
-            horizontal-stretch: 2;
+            width: parent.width;
+            height: parent.height;
             text: "Album";
             font-size: Theme.text-caption;
             font-weight: 700;
             color: Theme.text-muted;
             vertical-alignment: center;
+            overflow: elide;
         }
+    }
+
+    Rectangle {
+        x: 16px + root.title-w + 12px + root.artist-w + 12px + root.album-w + 12px;
+        y: 0px;
+        width: root.time-w;
+        height: parent.height;
+        clip: true;
+
         Text {
-            width: 52px;
+            width: parent.width;
+            height: parent.height;
             text: "Time";
             font-size: Theme.text-caption;
             font-weight: 700;
             color: Theme.text-muted;
             horizontal-alignment: right;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 
@@ -119,6 +171,12 @@ component SongRow inherits Rectangle {
     in property <bool> show-divider: true;
     callback clicked();
 
+    property <length> content-w: max(200px, self.width - 68px);
+    property <length> time-w: 56px;
+    property <length> artist-w: content-w * 0.25;
+    property <length> album-w: content-w * 0.25;
+    property <length> title-w: max(80px, content-w - artist-w - album-w - time-w);
+
     height: 48px;
     background: touch.has-hover ? Theme.bg-surface-hover : transparent;
 
@@ -127,13 +185,16 @@ component SongRow inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 12px;
+    Rectangle {
+        x: 16px;
+        y: 0px;
+        width: root.title-w;
+        height: parent.height;
+        clip: true;
 
         Text {
-            horizontal-stretch: 3;
+            width: parent.width;
+            height: parent.height;
             text: root.item.title;
             font-size: Theme.text-body;
             font-weight: 600;
@@ -141,36 +202,67 @@ component SongRow inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
+    }
+
+    Rectangle {
+        x: 16px + root.title-w + 12px;
+        y: 0px;
+        width: root.artist-w;
+        height: parent.height;
+        clip: true;
+
         Text {
-            horizontal-stretch: 2;
+            width: parent.width;
+            height: parent.height;
             text: root.item.artist;
             font-size: Theme.text-card-title;
             color: Theme.text-secondary;
             vertical-alignment: center;
             overflow: elide;
         }
+    }
+
+    Rectangle {
+        x: 16px + root.title-w + 12px + root.artist-w + 12px;
+        y: 0px;
+        width: root.album-w;
+        height: parent.height;
+        clip: true;
+
         Text {
-            horizontal-stretch: 2;
+            width: parent.width;
+            height: parent.height;
             text: root.item.album;
             font-size: Theme.text-card-title;
             color: Theme.text-secondary;
             vertical-alignment: center;
             overflow: elide;
         }
+    }
+
+    Rectangle {
+        x: 16px + root.title-w + 12px + root.artist-w + 12px + root.album-w + 12px;
+        y: 0px;
+        width: root.time-w;
+        height: parent.height;
+        clip: true;
+
         Text {
-            width: 52px;
+            width: parent.width;
+            height: parent.height;
             text: root.item.duration;
             font-size: Theme.text-card-sub;
             color: Theme.text-muted;
             horizontal-alignment: right;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 
     if root.show-divider : Rectangle {
         x: 16px;
         y: parent.height - 1px;
-        width: parent.width - 32px;
+        width: max(0px, parent.width - 32px);
         height: 1px;
         background: Theme.border-subtle;
     }
@@ -181,6 +273,7 @@ component AlbumGridCard inherits Rectangle {
     callback clicked();
 
     horizontal-stretch: 1;
+    height: 240px;
     border-radius: Theme.radius-lg;
     background: touch.has-hover ? Theme.bg-surface-hover : Theme.bg-card;
     border-width: 1px;
@@ -229,23 +322,24 @@ component AlbumGridCard inherits Rectangle {
                 text: root.album.song-count == 1 ? "1 song" : "\{root.album.song-count} songs";
                 font-size: Theme.text-caption;
                 color: Theme.text-muted;
+                overflow: elide;
             }
         }
     }
 }
 
-export component SongsView inherits Flickable {
+export component SongsView inherits Rectangle {
     in property <[SongRowItem]> songs;
     callback play-song(int);
 
-    viewport-width: self.width;
+    background: transparent;
 
     VerticalLayout {
         padding-top: 28px;
-        padding-bottom: 28px;
+        padding-bottom: 20px;
         padding-left: 28px;
         padding-right: 28px;
-        spacing: 20px;
+        spacing: 16px;
 
         VerticalLayout {
             spacing: 4px;
@@ -283,6 +377,7 @@ export component SongsView inherits Flickable {
         }
 
         if root.songs.length > 0 : Rectangle {
+            vertical-stretch: 1;
             border-radius: Theme.radius-card;
             background: Theme.bg-card;
             border-width: 1px;
@@ -290,31 +385,40 @@ export component SongsView inherits Flickable {
             clip: true;
 
             VerticalLayout {
-                SongListHeader {}
+                SongListHeader {
+                    row-width: songs-list.visible-width;
+                }
 
-                for item[idx] in root.songs : SongRow {
-                    item: item;
-                    show-divider: idx + 1 < root.songs.length;
-                    clicked => { root.play-song(item.index); }
+                songs-list := ListView {
+                    vertical-stretch: 1;
+
+                    for item[idx] in root.songs : SongRow {
+                        width: parent.width;
+                        item: item;
+                        show-divider: idx + 1 < root.songs.length;
+                        clicked => { root.play-song(item.index); }
+                    }
                 }
             }
         }
+
+        if root.songs.length == 0 : Rectangle { vertical-stretch: 1; }
     }
 }
 
-export component AlbumsView inherits Flickable {
+export component AlbumsView inherits Rectangle {
     in property <int> album-count: 0;
     in property <[AlbumRowFour]> rows;
     callback open-album(int);
 
-    viewport-width: self.width;
+    background: transparent;
 
     VerticalLayout {
         padding-top: 28px;
-        padding-bottom: 28px;
+        padding-bottom: 20px;
         padding-left: 28px;
         padding-right: 28px;
-        spacing: 20px;
+        spacing: 16px;
 
         VerticalLayout {
             spacing: 4px;
@@ -351,55 +455,67 @@ export component AlbumsView inherits Flickable {
             }
         }
 
-        if root.album-count > 0 : VerticalLayout {
-            spacing: 16px;
+        if root.album-count > 0 : ListView {
+            vertical-stretch: 1;
 
-            for row in root.rows : HorizontalLayout {
-                spacing: 16px;
+            for row in root.rows : Rectangle {
+                width: parent.width;
+                height: 256px;
+                background: transparent;
 
-                if row.has-0 : AlbumGridCard {
-                    album: row.item-0;
-                    clicked => { root.open-album(row.item-0.index); }
+                HorizontalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: 240px;
+                    spacing: 16px;
+
+                    if row.has-0 : AlbumGridCard {
+                        album: row.item-0;
+                        clicked => { root.open-album(row.item-0.index); }
+                    }
+                    if !row.has-0 : Rectangle { horizontal-stretch: 1; background: transparent; }
+
+                    if row.has-1 : AlbumGridCard {
+                        album: row.item-1;
+                        clicked => { root.open-album(row.item-1.index); }
+                    }
+                    if !row.has-1 : Rectangle { horizontal-stretch: 1; background: transparent; }
+
+                    if row.has-2 : AlbumGridCard {
+                        album: row.item-2;
+                        clicked => { root.open-album(row.item-2.index); }
+                    }
+                    if !row.has-2 : Rectangle { horizontal-stretch: 1; background: transparent; }
+
+                    if row.has-3 : AlbumGridCard {
+                        album: row.item-3;
+                        clicked => { root.open-album(row.item-3.index); }
+                    }
+                    if !row.has-3 : Rectangle { horizontal-stretch: 1; background: transparent; }
                 }
-                if !row.has-0 : Rectangle { horizontal-stretch: 1; background: transparent; }
-
-                if row.has-1 : AlbumGridCard {
-                    album: row.item-1;
-                    clicked => { root.open-album(row.item-1.index); }
-                }
-                if !row.has-1 : Rectangle { horizontal-stretch: 1; background: transparent; }
-
-                if row.has-2 : AlbumGridCard {
-                    album: row.item-2;
-                    clicked => { root.open-album(row.item-2.index); }
-                }
-                if !row.has-2 : Rectangle { horizontal-stretch: 1; background: transparent; }
-
-                if row.has-3 : AlbumGridCard {
-                    album: row.item-3;
-                    clicked => { root.open-album(row.item-3.index); }
-                }
-                if !row.has-3 : Rectangle { horizontal-stretch: 1; background: transparent; }
             }
         }
+
+        if root.album-count == 0 : Rectangle { vertical-stretch: 1; }
     }
 }
 
-export component AlbumDetailView inherits Flickable {
+export component AlbumDetailView inherits Rectangle {
     in property <string> album-title;
     in property <string> album-artist;
     in property <[SongRowItem]> songs;
     callback back();
     callback play-song(int);
 
-    viewport-width: self.width;
+    background: transparent;
 
     VerticalLayout {
         padding-top: 24px;
-        padding-bottom: 28px;
+        padding-bottom: 20px;
         padding-left: 28px;
         padding-right: 28px;
-        spacing: 20px;
+        spacing: 16px;
 
         HorizontalLayout {
             alignment: start;
@@ -443,6 +559,7 @@ export component AlbumDetailView inherits Flickable {
                     font-size: Theme.text-section;
                     font-weight: 600;
                     color: Theme.text-secondary;
+                    overflow: elide;
                 }
 
                 Text {
@@ -454,6 +571,7 @@ export component AlbumDetailView inherits Flickable {
         }
 
         if root.songs.length > 0 : Rectangle {
+            vertical-stretch: 1;
             border-radius: Theme.radius-card;
             background: Theme.bg-card;
             border-width: 1px;
@@ -461,30 +579,39 @@ export component AlbumDetailView inherits Flickable {
             clip: true;
 
             VerticalLayout {
-                SongListHeader {}
+                SongListHeader {
+                    row-width: album-songs-list.visible-width;
+                }
 
-                for item[idx] in root.songs : SongRow {
-                    item: item;
-                    show-divider: idx + 1 < root.songs.length;
-                    clicked => { root.play-song(item.index); }
+                album-songs-list := ListView {
+                    vertical-stretch: 1;
+
+                    for item[idx] in root.songs : SongRow {
+                        width: parent.width;
+                        item: item;
+                        show-divider: idx + 1 < root.songs.length;
+                        clicked => { root.play-song(item.index); }
+                    }
                 }
             }
         }
+
+        if root.songs.length == 0 : Rectangle { vertical-stretch: 1; }
     }
 }
 
-export component ArtistsView inherits Flickable {
+export component ArtistsView inherits Rectangle {
     in property <[ArtistRowItem]> artists;
     callback open-artist(int);
 
-    viewport-width: self.width;
+    background: transparent;
 
     VerticalLayout {
         padding-top: 28px;
-        padding-bottom: 28px;
+        padding-bottom: 20px;
         padding-left: 28px;
         padding-right: 28px;
-        spacing: 20px;
+        spacing: 16px;
 
         VerticalLayout {
             spacing: 4px;
@@ -522,14 +649,18 @@ export component ArtistsView inherits Flickable {
         }
 
         if root.artists.length > 0 : Rectangle {
+            vertical-stretch: 1;
             border-radius: Theme.radius-card;
             background: Theme.bg-card;
             border-width: 1px;
             border-color: Theme.border-subtle;
             clip: true;
 
-            VerticalLayout {
+            ListView {
+                vertical-stretch: 1;
+
                 for artist[idx] in root.artists : Rectangle {
+                    width: parent.width;
                     height: 52px;
                     background: artist-touch.has-hover ? Theme.bg-surface-hover : transparent;
 
@@ -538,13 +669,16 @@ export component ArtistsView inherits Flickable {
                         clicked => { root.open-artist(artist.index); }
                     }
 
-                    HorizontalLayout {
-                        padding-left: 18px;
-                        padding-right: 18px;
-                        spacing: 12px;
+                    Rectangle {
+                        x: 18px;
+                        y: 0px;
+                        width: max(80px, parent.width - 132px);
+                        height: parent.height;
+                        clip: true;
 
                         Text {
-                            horizontal-stretch: 1;
+                            width: parent.width;
+                            height: parent.height;
                             text: artist.name;
                             font-size: Theme.text-body;
                             font-weight: 600;
@@ -552,42 +686,56 @@ export component ArtistsView inherits Flickable {
                             vertical-alignment: center;
                             overflow: elide;
                         }
+                    }
+
+                    Rectangle {
+                        x: max(18px, parent.width - 102px);
+                        y: 0px;
+                        width: 84px;
+                        height: parent.height;
+                        clip: true;
 
                         Text {
+                            width: parent.width;
+                            height: parent.height;
                             text: artist.song-count == 1 ? "1 song" : "\{artist.song-count} songs";
                             font-size: Theme.text-card-sub;
                             color: Theme.text-muted;
+                            horizontal-alignment: right;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
 
                     if idx + 1 < root.artists.length : Rectangle {
                         x: 18px;
                         y: parent.height - 1px;
-                        width: parent.width - 36px;
+                        width: max(0px, parent.width - 36px);
                         height: 1px;
                         background: Theme.border-subtle;
                     }
                 }
             }
         }
+
+        if root.artists.length == 0 : Rectangle { vertical-stretch: 1; }
     }
 }
 
-export component ArtistDetailView inherits Flickable {
+export component ArtistDetailView inherits Rectangle {
     in property <string> artist-name;
     in property <[SongRowItem]> songs;
     callback back();
     callback play-song(int);
 
-    viewport-width: self.width;
+    background: transparent;
 
     VerticalLayout {
         padding-top: 24px;
-        padding-bottom: 28px;
+        padding-bottom: 20px;
         padding-left: 28px;
         padding-right: 28px;
-        spacing: 20px;
+        spacing: 16px;
 
         HorizontalLayout {
             alignment: start;
@@ -616,6 +764,7 @@ export component ArtistDetailView inherits Flickable {
         }
 
         if root.songs.length > 0 : Rectangle {
+            vertical-stretch: 1;
             border-radius: Theme.radius-card;
             background: Theme.bg-card;
             border-width: 1px;
@@ -623,31 +772,40 @@ export component ArtistDetailView inherits Flickable {
             clip: true;
 
             VerticalLayout {
-                SongListHeader {}
+                SongListHeader {
+                    row-width: artist-songs-list.visible-width;
+                }
 
-                for item[idx] in root.songs : SongRow {
-                    item: item;
-                    show-divider: idx + 1 < root.songs.length;
-                    clicked => { root.play-song(item.index); }
+                artist-songs-list := ListView {
+                    vertical-stretch: 1;
+
+                    for item[idx] in root.songs : SongRow {
+                        width: parent.width;
+                        item: item;
+                        show-divider: idx + 1 < root.songs.length;
+                        clicked => { root.play-song(item.index); }
+                    }
                 }
             }
         }
+
+        if root.songs.length == 0 : Rectangle { vertical-stretch: 1; }
     }
 }
 
-export component SearchView inherits Flickable {
+export component SearchView inherits Rectangle {
     in property <string> query;
     in property <[SongRowItem]> results;
     callback play-song(int);
 
-    viewport-width: self.width;
+    background: transparent;
 
     VerticalLayout {
         padding-top: 28px;
-        padding-bottom: 28px;
+        padding-bottom: 20px;
         padding-left: 28px;
         padding-right: 28px;
-        spacing: 20px;
+        spacing: 16px;
 
         VerticalLayout {
             spacing: 4px;
@@ -687,6 +845,7 @@ export component SearchView inherits Flickable {
         }
 
         if root.results.length > 0 : Rectangle {
+            vertical-stretch: 1;
             border-radius: Theme.radius-card;
             background: Theme.bg-card;
             border-width: 1px;
@@ -694,14 +853,23 @@ export component SearchView inherits Flickable {
             clip: true;
 
             VerticalLayout {
-                SongListHeader {}
+                SongListHeader {
+                    row-width: search-list.visible-width;
+                }
 
-                for item[idx] in root.results : SongRow {
-                    item: item;
-                    show-divider: idx + 1 < root.results.length;
-                    clicked => { root.play-song(item.index); }
+                search-list := ListView {
+                    vertical-stretch: 1;
+
+                    for item[idx] in root.results : SongRow {
+                        width: parent.width;
+                        item: item;
+                        show-divider: idx + 1 < root.results.length;
+                        clicked => { root.play-song(item.index); }
+                    }
                 }
             }
         }
+
+        if root.results.length == 0 : Rectangle { vertical-stretch: 1; }
     }
 }

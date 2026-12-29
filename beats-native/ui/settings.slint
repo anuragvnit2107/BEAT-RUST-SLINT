@@ -360,7 +360,10 @@ export component SettingsView inherits Flickable {
     in property <string> music-folder: "";
     in property <int> music-count: 0;
     in property <bool> music-folder-missing: false;
+    in property <int> scanned-files: 0;
     in property <int> unreadable-count: 0;
+    in property <int> no-tag-count: 0;
+    in property <int> empty-title-count: 0;
     in property <[string]> unreadable-paths;
     in property <string> lyrics-folder: "";
     in property <int> lyrics-count: 0;
@@ -557,7 +560,7 @@ export component SettingsView inherits Flickable {
                     }
                 }
 
-                if root.music-folder != "" && !root.music-folder-missing && root.unreadable-count > 0 : Rectangle {
+                if root.music-folder != "" && !root.music-folder-missing && (root.unreadable-count > 0 || root.no-tag-count > 0 || root.empty-title-count > 0) : Rectangle {
                     border-radius: Theme.radius-sm;
                     background: Theme.warn-bg;
                     border-width: 1px;
@@ -571,10 +574,18 @@ export component SettingsView inherits Flickable {
                         spacing: 4px;
 
                         Text {
+                            text: "Scan diagnostics: \{root.scanned-files} scanned · \{root.music-count} readable · \{root.unreadable-count} open/read errors · \{root.no-tag-count} no tag · \{root.empty-title-count} empty title";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Theme.warn-text;
+                            wrap: word-wrap;
+                        }
+
+                        if root.unreadable-count > 0 : Text {
                             text: root.unreadable-count == 1
                                 ? "1 unreadable file skipped:"
                                 : "\{root.unreadable-count} unreadable files skipped (showing up to 10):";
-                            font-size: 12px;
+                            font-size: 11.5px;
                             font-weight: 600;
                             color: Theme.warn-text;
                             wrap: word-wrap;
