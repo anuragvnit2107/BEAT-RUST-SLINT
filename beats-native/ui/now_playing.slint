@@ -213,7 +213,7 @@ export component NowPlayingView inherits Rectangle {
         // Main content: left album cover + meta; right synced lyrics
         HorizontalLayout {
             vertical-stretch: 1;
-            spacing: 44px;
+            spacing: Theme.np-cover-lyrics-gap;
 
             // Left column: large square cover, title + heart/pencil, subtitle
             VerticalLayout {
