@@ -1,0 +1,75 @@
+// Design tokens extracted from the Beats reference screenshots.
+// Style: Current only (Liquid Glass removed per user choice).
+// Accent: Dark theme uses teal-mint (#3bdac2); Light theme uses sky blue (#2cb9f5).
+// Font: Intentionally unset (platform default) pending user decision on bundling
+// the screenshot font vs. using Windows Segoe UI.
+
+export global Theme {
+    in-out property <bool> dark-mode: true;
+
+    // Palette
+    out property <color> bg-window:        dark-mode ? #0d1112 : #f4f6f8;
+    out property <color> bg-sidebar:       dark-mode ? #121617 : #e8edf1;
+    out property <color> bg-player:        dark-mode ? #121617 : #ffffff;
+    out property <color> bg-surface:       dark-mode ? #1d2325 : #dce2e7;
+    out property <color> bg-surface-hover: dark-mode ? #252c2f : #d1d9e0;
+    out property <color> bg-card:          dark-mode ? #181e20 : #e8edf1;
+    out property <color> border-subtle:    dark-mode ? #22292b : #d8e0e6;
+
+    out property <color> text-primary:     dark-mode ? #f3f6f8 : #11161a;
+    out property <color> text-secondary:   dark-mode ? #8d989d : #5e6a73;
+    out property <color> text-muted:       dark-mode ? #6c777c : #7b8790;
+
+    out property <color> accent:           dark-mode ? #3bdac2 : #2cb9f5;
+    out property <color> accent-hover:     dark-mode ? #4fe3cd : #45c3f7;
+    out property <color> accent-soft:      dark-mode ? #153330 : #d6edf8;
+    out property <color> accent-on:        #ffffff;
+
+    out property <color> play-btn-bg:      dark-mode ? #ffffff : #0e1418;
+    out property <color> play-btn-fg:      dark-mode ? #0d1112 : #ffffff;
+
+    out property <color> slider-track:     dark-mode ? #2d3437 : #d6dce1;
+    out property <color> vol-thumb:        dark-mode ? #f3f6f8 : #0e1418;
+
+    out property <color> error-bg:         dark-mode ? #3a1f22 : #fdecea;
+    out property <color> error-border:     dark-mode ? #6e3137 : #f3b8b2;
+    out property <color> error-text:       dark-mode ? #f7b8b8 : #8c2620;
+
+    // Layout metrics
+    out property <length> sidebar-width:   216px;
+    out property <length> player-height:   76px;
+    out property <length> radius-sm:       8px;
+    out property <length> radius-md:       10px;
+    out property <length> radius-lg:       12px;
+    out property <length> radius-pill:     20px;
+
+    // Font sizes
+    out property <length> text-page-title: 32px;
+    out property <length> text-section:    16px;
+    out property <length> text-brand:      16px;
+    out property <length> text-body:       13px;
+    out property <length> text-nav:        13.5px;
+    out property <length> text-card-title: 12.5px;
+    out property <length> text-card-sub:   11.5px;
+    out property <length> text-caption:    11px;
+    out property <length> text-time:       10.5px;
+}
+
+export struct TrackCardData {
+    id: int,
+    title: string,
+    artist: string,
+    album: string,
+    duration: string,
+    cover: image,
+    has-cover: bool,
+    is-favourite: bool,
+}
+
+export struct AlbumCardData {
+    id: int,
+    title: string,
+    artist: string,
+    cover: image,
+    has-cover: bool,
+}

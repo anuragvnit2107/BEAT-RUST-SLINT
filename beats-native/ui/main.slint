@@ -1,0 +1,269 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme, TrackCardData, AlbumCardData } from "tokens.slint";
+import { Sidebar } from "sidebar.slint";
+import { HomeView } from "home.slint";
+import { PlayerBar } from "player_bar.slint";
+import { AboutShowcase } from "about.slint";
+
+export { Theme, TrackCardData, AlbumCardData }
+
+export component BeatsWindow inherits Window {
+    title: "Beats";
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    min-width: 960px;
+    min-height: 600px;
+    background: Theme.bg-window;
+
+    in-out property <string> active-nav: "home";
+    in-out property <bool> show-about: false;
+    in-out property <string> search-query: "";
+    in property <int> song-count: 0;
+    in property <int> album-count: 0;
+    in property <[TrackCardData]> recently-played;
+    in property <[TrackCardData]> favourites;
+    in property <[AlbumCardData]> albums;
+
+    in property <string> current-title: "";
+    in property <string> current-artist: "";
+    in property <image> current-cover;
+    in property <bool> has-current-cover: false;
+    in property <bool> current-is-favourite: false;
+    in property <bool> is-playing: false;
+    in property <bool> shuffle-on: false;
+    in property <int> repeat-mode: 0;
+    in property <bool> lyrics-open: false;
+    in property <bool> muted: false;
+    in property <float> progress: 0.0;
+    in property <float> volume: 0.85;
+    in property <string> elapsed-text: "0:00";
+    in property <string> total-text: "0:00";
+
+    in-out property <string> error-message: "";
+
+    callback navigate(string);
+    callback search-changed(string);
+    callback toggle-theme();
+    callback play-library();
+    callback play-track(int);
+    callback open-album(int);
+    callback open-now-playing();
+    callback toggle-favourite();
+    callback toggle-shuffle();
+    callback prev-track();
+    callback toggle-play-pause();
+    callback next-track();
+    callback cycle-repeat();
+    callback seek-changed(float);
+    callback edit-lyrics();
+    callback toggle-lyrics();
+    callback toggle-mute();
+    callback volume-changed(float);
+    callback dismiss-error();
+
+    VerticalLayout {
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            Sidebar {
+                active-nav: root.active-nav;
+                song-count: root.song-count;
+                search-query <=> root.search-query;
+                navigate(target) => {
+                    root.active-nav = target;
+                    root.navigate(target);
+                }
+                search-changed(q) => { root.search-changed(q); }
+                toggle-theme => {
+                    Theme.dark-mode = !Theme.dark-mode;
+                    root.toggle-theme();
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.bg-window;
+
+                if root.active-nav == "home" : HomeView {
+                    width: parent.width;
+                    height: parent.height;
+                    song-count: root.song-count;
+                    album-count: root.album-count;
+                    recently-played: root.recently-played;
+                    favourites: root.favourites;
+                    albums: root.albums;
+                    play-library => { root.play-library(); }
+                    navigate(target) => {
+                        root.active-nav = target;
+                        root.navigate(target);
+                    }
+                    play-track(id) => { root.play-track(id); }
+                    open-album(id) => { root.open-album(id); }
+                }
+
+                // Non-home screens are scheduled for later milestones.
+                // Settings placeholder includes the Slint royalty-free AboutSlint widget
+                // and a View Animation trigger to inspect the About showcase (screenshot 11).
+                if root.active-nav != "home" : VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+
+                    Text {
+                        text: root.active-nav == "settings"
+                            ? "Settings"
+                            : (root.active-nav == "now-playing" ? "Now Playing" : "Library");
+                        font-size: Theme.text-section;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Scheduled for a later milestone.";
+                        font-size: Theme.text-body;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: center;
+                    }
+
+                    if root.active-nav == "settings" : HorizontalLayout {
+                        alignment: center;
+                        padding-top: 8px;
+
+                        Rectangle {
+                            height: 34px;
+                            width: view-anim-text.preferred-width + 28px;
+                            border-radius: Theme.radius-sm;
+                            background: Theme.bg-surface;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.show-about = true; }
+                            }
+
+                            view-anim-text := Text {
+                                width: parent.width;
+                                height: parent.height;
+                                text: "View Animation";
+                                font-size: Theme.text-body;
+                                font-weight: 600;
+                                color: Theme.text-primary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.active-nav == "settings" : HorizontalLayout {
+                        alignment: center;
+                        padding-top: 6px;
+
+                        Rectangle {
+                            width: slint-badge.preferred-width;
+                            height: slint-badge.preferred-height;
+                            border-radius: 10px;
+                            background: Theme.dark-mode ? #f4f6f8e6 : #ffffff;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+
+                            slint-badge := VerticalLayout {
+                                padding: 8px;
+                                AboutSlint {}
+                            }
+                        }
+                    }
+                }
+
+                // Non-blocking error/status notice above the bottom player bar
+                if root.error-message != "" : Rectangle {
+                    x: 24px;
+                    y: parent.height - self.height - 16px;
+                    width: parent.width - 48px;
+                    height: msg-layout.preferred-height;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.error-bg;
+                    border-width: 1px;
+                    border-color: Theme.error-border;
+
+                    msg-layout := HorizontalLayout {
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 12px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.error-message;
+                            font-size: 12px;
+                            color: Theme.error-text;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle {
+                            width: 64px;
+                            height: 24px;
+                            border-radius: 6px;
+                            background: transparent;
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.dismiss-error(); }
+                            }
+
+                            Text {
+                                width: parent.width;
+                                height: parent.height;
+                                text: "Dismiss";
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                color: Theme.error-text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        PlayerBar {
+            track-title: root.current-title;
+            track-artist: root.current-artist;
+            track-cover: root.current-cover;
+            has-cover: root.has-current-cover;
+            is-favourite: root.current-is-favourite;
+            is-playing: root.is-playing;
+            shuffle-on: root.shuffle-on;
+            repeat-mode: root.repeat-mode;
+            lyrics-open: root.lyrics-open;
+            muted: root.muted;
+            progress: root.progress;
+            volume: root.volume;
+            elapsed-text: root.elapsed-text;
+            total-text: root.total-text;
+
+            open-now-playing => { root.open-now-playing(); }
+            toggle-favourite => { root.toggle-favourite(); }
+            toggle-shuffle => { root.toggle-shuffle(); }
+            prev-track => { root.prev-track(); }
+            toggle-play-pause => { root.toggle-play-pause(); }
+            next-track => { root.next-track(); }
+            cycle-repeat => { root.cycle-repeat(); }
+            seek-changed(val) => { root.seek-changed(val); }
+            edit-lyrics => { root.edit-lyrics(); }
+            toggle-lyrics => { root.toggle-lyrics(); }
+            toggle-mute => { root.toggle-mute(); }
+            volume-changed(val) => { root.volume-changed(val); }
+        }
+    }
+
+    // Full-screen About showcase overlay (screenshot 11) with AboutSlint attribution
+    if root.show-about : AboutShowcase {
+        width: parent.width;
+        height: parent.height;
+        close => { root.show-about = false; }
+    }
+}

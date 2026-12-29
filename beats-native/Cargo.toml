@@ -1,0 +1,42 @@
+[package]
+name = "beats-native"
+version = "0.1.0"
+edition = "2021"
+description = "Beats — offline Windows 11 music player with synced lyrics (Rust + Slint)"
+authors = ["Beats"]
+
+[[bin]]
+name = "beats-native"
+path = "src/main.rs"
+
+[dependencies]
+# Native desktop UI toolkit (GPL-3.0-only OR Royalty-free / Commercial license).
+# Royalty-free attribution is satisfied via the AboutSlint widget in ui/about.slint.
+slint = "=1.19.1"
+
+# Audio decoding and native playback (MIT OR Apache-2.0) using the Symphonia backend.
+# Supports MP3, FLAC, WAV/PCM, OGG (Vorbis), and M4A (AAC).
+# Note: Opus is NOT built into Symphonia 0.5; .opus files return a clear
+# PlaybackError::UnsupportedFormat message and display a non-blocking banner.
+rodio = { version = "=0.23.0", default-features = false, features = [
+    "playback",
+    "symphonia-mp3",
+    "symphonia-flac",
+    "symphonia-wav",
+    "symphonia-pcm",
+    "symphonia-ogg",
+    "symphonia-vorbis",
+    "symphonia-isomp4",
+    "symphonia-aac",
+] }
+
+[build-dependencies]
+# Compiles .slint UI files into native Rust code at build time.
+slint-build = "=1.19.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
