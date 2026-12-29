@@ -6,6 +6,8 @@
 
 export global Theme {
     in-out property <bool> dark-mode: true;
+    in-out property <bool> match-album-art: true;
+    in-out property <int> fixed-accent-index: 0;
 
     // Palette
     out property <color> bg-window:        dark-mode ? #0d1112 : #f4f6f8;
@@ -24,9 +26,30 @@ export global Theme {
     out property <color> text-secondary:   dark-mode ? #8d989d : #5e6a73;
     out property <color> text-muted:       dark-mode ? #6c777c : #7b8790;
 
-    out property <color> accent:           dark-mode ? #3bdac2 : #2cb9f5;
-    out property <color> accent-hover:     dark-mode ? #4fe3cd : #45c3f7;
-    out property <color> accent-soft:      dark-mode ? #153330 : #e2f5fe;
+    out property <color> accent: match-album-art
+        ? (dark-mode ? #3bdac2 : #2cb9f5)
+        : (fixed-accent-index == 0 ? #ef5a44
+          : fixed-accent-index == 1 ? #6366f1
+          : fixed-accent-index == 2 ? #10b981
+          : fixed-accent-index == 3 ? #06b6d4
+          : fixed-accent-index == 4 ? #f59e0b
+          : #f43f5e);
+    out property <color> accent-hover: match-album-art
+        ? (dark-mode ? #4fe3cd : #45c3f7)
+        : (fixed-accent-index == 0 ? #f26d59
+          : fixed-accent-index == 1 ? #787bf3
+          : fixed-accent-index == 2 ? #24c790
+          : fixed-accent-index == 3 ? #22c5de
+          : fixed-accent-index == 4 ? #f7a928
+          : #f65672);
+    out property <color> accent-soft: match-album-art
+        ? (dark-mode ? #153330 : #e2f5fe)
+        : (fixed-accent-index == 0 ? (dark-mode ? #ef5a442b : #ef5a441f)
+          : fixed-accent-index == 1 ? (dark-mode ? #6366f12b : #6366f11f)
+          : fixed-accent-index == 2 ? (dark-mode ? #10b9812b : #10b9811f)
+          : fixed-accent-index == 3 ? (dark-mode ? #06b6d42b : #06b6d41f)
+          : fixed-accent-index == 4 ? (dark-mode ? #f59e0b2b : #f59e0b1f)
+          : (dark-mode ? #f43f5e2b : #f43f5e1f));
     out property <color> accent-on:        #ffffff;
 
     out property <color> play-btn-bg:      dark-mode ? #ffffff : #0e1418;

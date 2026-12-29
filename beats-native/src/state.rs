@@ -1,0 +1,267 @@
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub const STATE_VERSION: u32 = 1;
+pub const APP_DIR_NAME: &str = "com.beats.player";
+pub const STATE_FILE_NAME: &str = "state.json";
+pub const MAX_ACCENT_INDEX: u8 = 5;
+pub const MAX_FONT_STYLE_INDEX: u8 = 5;
+pub const MIN_FONT_PERCENT: u16 = 80;
+pub const MAX_FONT_PERCENT: u16 = 160;
+pub const DEFAULT_FONT_PERCENT: u16 = 145;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentMode {
+    Fixed,
+    #[default]
+    MatchAlbumArt,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppState {
+    pub version: u32,
+    pub music_folder: String,
+    pub lyrics_folder: String,
+    pub theme: ThemeMode,
+    pub accent_mode: AccentMode,
+    pub accent_fixed_index: u8,
+    pub lyrics_font_style: u8,
+    pub lyrics_font_percent: u16,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            version: STATE_VERSION,
+            music_folder: String::new(),
+            lyrics_folder: String::new(),
+            theme: ThemeMode::Dark,
+            accent_mode: AccentMode::MatchAlbumArt,
+            accent_fixed_index: 0,
+            lyrics_font_style: 0,
+            lyrics_font_percent: DEFAULT_FONT_PERCENT,
+        }
+    }
+}
+
+impl AppState {
+    /// Clamps out-of-range persisted values to safe bounds without discarding valid state.
+    pub fn normalize(&mut self) {
+        if self.version == 0 {
+            self.version = STATE_VERSION;
+        }
+        self.accent_fixed_index = self.accent_fixed_index.min(MAX_ACCENT_INDEX);
+        self.lyrics_font_style = self.lyrics_font_style.min(MAX_FONT_STYLE_INDEX);
+        self.lyrics_font_percent = self
+            .lyrics_font_percent
+            .clamp(MIN_FONT_PERCENT, MAX_FONT_PERCENT);
+    }
+
+    /// Resolves `%APPDATA%\com.beats.player\state.json` on Windows (platform config dir elsewhere).
+    pub fn default_path() -> Option<PathBuf> {
+        dirs::config_dir().map(|base| base.join(APP_DIR_NAME).join(STATE_FILE_NAME))
+    }
+
+    /// Loads state from `path`, falling back to `state.bak.json` if missing or corrupt,
+    /// and finally to `AppState::default()`. Never panics.
+    pub fn load_from_path(path: &Path) -> Self {
+        if let Some(state) = try_read_state(path) {
+            return state;
+        }
+
+        let bak_path = backup_path_for(path);
+        if let Some(state) = try_read_state(&bak_path) {
+            return state;
+        }
+
+        Self::default()
+    }
+
+    /// Convenience helper using `AppState::default_path()`.
+    pub fn load() -> Self {
+        match Self::default_path() {
+            Some(path) => Self::load_from_path(&path),
+            None => Self::default(),
+        }
+    }
+
+    /// Writes atomically:
+    /// 1. Write serialized JSON to `state.json.tmp` and fsync.
+    /// 2. Copy the existing valid `state.json` to `state.bak.json`.
+    /// 3. Rename `state.json.tmp` over `state.json`.
+    pub fn save_to_path(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let mut normalized = self.clone();
+        normalized.normalize();
+        let bytes = serde_json::to_vec_pretty(&normalized)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+
+        let tmp_path = temp_path_for(path);
+        let bak_path = backup_path_for(path);
+
+        {
+            let mut tmp_file = File::create(&tmp_path)?;
+            tmp_file.write_all(&bytes)?;
+            tmp_file.sync_all()?;
+        }
+
+        // Preserve the previous state.json before replacing it; skip if it is corrupt
+        // so a broken file never clobbers a good backup.
+        if path.exists() && try_read_state(path).is_some() {
+            let _ = fs::copy(path, &bak_path);
+        }
+
+        fs::rename(&tmp_path, path)
+    }
+
+    /// Convenience helper using `AppState::default_path()`.
+    pub fn save(&self) -> io::Result<()> {
+        let path = Self::default_path().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Could not locate platform config directory (%APPDATA%).",
+            )
+        })?;
+        self.save_to_path(&path)
+    }
+}
+
+fn temp_path_for(path: &Path) -> PathBuf {
+    path.with_extension("json.tmp")
+}
+
+fn backup_path_for(path: &Path) -> PathBuf {
+    path.with_extension("bak.json")
+}
+
+fn try_read_state(path: &Path) -> Option<AppState> {
+    let bytes = fs::read(path).ok()?;
+    let mut state: AppState = serde_json::from_slice(&bytes).ok()?;
+    state.normalize();
+    Some(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let seq = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!(
+                "beats_state_test_{}_{}_{}_{}",
+                label,
+                std::process::id(),
+                nanos,
+                seq
+            ));
+            fs::create_dir_all(&path).expect("create temp test dir");
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn state_round_trip_saves_and_loads_same_values() {
+        let dir = TempDir::new("round_trip");
+        let path = dir.path.join("state.json");
+
+        let original = AppState {
+            version: 1,
+            music_folder: r"D:\Music".to_owned(),
+            lyrics_folder: r"D:\Music\00LYRICS".to_owned(),
+            theme: ThemeMode::Light,
+            accent_mode: AccentMode::Fixed,
+            accent_fixed_index: 3,
+            lyrics_font_style: 4,
+            lyrics_font_percent: 135,
+        };
+
+        original.save_to_path(&path).expect("save state");
+        let loaded = AppState::load_from_path(&path);
+        assert_eq!(loaded, original);
+        assert!(!temp_path_for(&path).exists(), "tmp file should be renamed away");
+    }
+
+    #[test]
+    fn missing_fields_load_with_defaults() {
+        let dir = TempDir::new("missing_fields");
+        let path = dir.path.join("state.json");
+
+        fs::write(&path, br#"{"theme":"light"}"#).expect("write partial json");
+        let loaded = AppState::load_from_path(&path);
+
+        assert_eq!(loaded.version, STATE_VERSION);
+        assert_eq!(loaded.music_folder, "");
+        assert_eq!(loaded.lyrics_folder, "");
+        assert_eq!(loaded.theme, ThemeMode::Light);
+        assert_eq!(loaded.accent_mode, AccentMode::MatchAlbumArt);
+        assert_eq!(loaded.accent_fixed_index, 0);
+        assert_eq!(loaded.lyrics_font_style, 0);
+        assert_eq!(loaded.lyrics_font_percent, DEFAULT_FONT_PERCENT);
+    }
+
+    #[test]
+    fn corrupt_state_falls_back_to_backup() {
+        let dir = TempDir::new("corrupt_fallback");
+        let path = dir.path.join("state.json");
+        let bak_path = backup_path_for(&path);
+
+        let first = AppState {
+            music_folder: r"C:\Songs".to_owned(),
+            theme: ThemeMode::Light,
+            accent_mode: AccentMode::Fixed,
+            accent_fixed_index: 4,
+            ..AppState::default()
+        };
+        let second = AppState {
+            music_folder: r"D:\Songs".to_owned(),
+            theme: ThemeMode::Dark,
+            ..AppState::default()
+        };
+
+        // Saving twice copies the valid `first` state to state.bak.json.
+        first.save_to_path(&path).expect("save first state");
+        second.save_to_path(&path).expect("save second state");
+        assert!(bak_path.exists(), "backup file should exist after overwrite");
+
+        // Corrupt the primary state.json file.
+        fs::write(&path, b"{ not valid json !!!").expect("corrupt state.json");
+
+        let loaded = AppState::load_from_path(&path);
+        assert_eq!(loaded, first);
+    }
+}

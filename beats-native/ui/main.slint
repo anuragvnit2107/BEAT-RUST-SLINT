@@ -4,9 +4,9 @@ import { Sidebar } from "sidebar.slint";
 import { HomeView } from "home.slint";
 import { PlayerBar } from "player_bar.slint";
 import { AboutShowcase } from "about.slint";
-import { SettingsView } from "settings.slint";
+import { SettingsView, DuplicateRowItem } from "settings.slint";
 
-export { Theme, TrackCardData, AlbumCardData }
+export { Theme, TrackCardData, AlbumCardData, DuplicateRowItem }
 
 export component BeatsWindow inherits Window {
     title: "Beats";
@@ -17,6 +17,10 @@ export component BeatsWindow inherits Window {
     background: Theme.bg-window;
 
     init => {
+        Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function sync-palette() {
         Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
     }
 
@@ -44,11 +48,36 @@ export component BeatsWindow inherits Window {
     in property <string> elapsed-text: "0:00";
     in property <string> total-text: "0:00";
 
+    in-out property <string> music-folder: "";
+    in-out property <int> music-count: 0;
+    in-out property <bool> music-folder-missing: false;
+    in-out property <string> lyrics-folder: "";
+    in-out property <int> lyrics-count: 0;
+    in-out property <bool> lyrics-folder-missing: false;
+    in-out property <bool> match-album-art: true;
+    in-out property <int> selected-swatch: 0;
+    in-out property <int> lyrics-font-style: 0;
+    in-out property <int> lyrics-font-percent: 145;
+    in-out property <bool> duplicates-scanned: false;
+    in-out property <int> duplicate-group-count: 0;
+    in-out property <int> duplicate-extra-count: 0;
+    in-out property <string> duplicate-status-message: "";
+    in-out property <[DuplicateRowItem]> duplicate-rows;
+
     in-out property <string> error-message: "";
 
     callback navigate(string);
     callback search-changed(string);
     callback toggle-theme();
+    callback change-music-folder();
+    callback rescan-music-folder();
+    callback change-lyrics-folder();
+    callback rescan-lyrics-folder();
+    callback find-duplicates();
+    callback lyrics-font-style-changed(int);
+    callback lyrics-font-percent-changed(int);
+    callback match-album-art-changed(bool);
+    callback accent-swatch-selected(int);
     callback play-library();
     callback play-track(int);
     callback open-album(int);
@@ -110,10 +139,41 @@ export component BeatsWindow inherits Window {
                 if root.active-nav == "settings" : SettingsView {
                     width: parent.width;
                     height: parent.height;
+                    music-folder: root.music-folder;
+                    music-count: root.music-count;
+                    music-folder-missing: root.music-folder-missing;
+                    lyrics-folder: root.lyrics-folder;
+                    lyrics-count: root.lyrics-count;
+                    lyrics-folder-missing: root.lyrics-folder-missing;
+                    duplicates-scanned: root.duplicates-scanned;
+                    duplicate-group-count: root.duplicate-group-count;
+                    duplicate-extra-count: root.duplicate-extra-count;
+                    duplicate-status-message: root.duplicate-status-message;
+                    duplicate-rows: root.duplicate-rows;
+                    lyrics-font-style <=> root.lyrics-font-style;
+                    lyrics-font-percent <=> root.lyrics-font-percent;
+                    match-album-art <=> root.match-album-art;
+                    selected-swatch <=> root.selected-swatch;
                     view-animation => { root.show-about = true; }
                     toggle-theme => {
                         Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
                         root.toggle-theme();
+                    }
+                    change-music-folder => { root.change-music-folder(); }
+                    rescan-music-folder => { root.rescan-music-folder(); }
+                    change-lyrics-folder => { root.change-lyrics-folder(); }
+                    rescan-lyrics-folder => { root.rescan-lyrics-folder(); }
+                    find-duplicates => { root.find-duplicates(); }
+                    lyrics-font-style-changed(style) => { root.lyrics-font-style-changed(style); }
+                    lyrics-font-percent-changed(pct) => { root.lyrics-font-percent-changed(pct); }
+                    match-album-art-changed(enabled) => {
+                        Theme.match-album-art = enabled;
+                        root.match-album-art-changed(enabled);
+                    }
+                    accent-swatch-selected(idx) => {
+                        Theme.match-album-art = false;
+                        Theme.fixed-accent-index = idx;
+                        root.accent-swatch-selected(idx);
                     }
                 }
 

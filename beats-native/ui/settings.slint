@@ -18,6 +18,15 @@ export struct LyricConflictItem {
     selected-song: string,
 }
 
+export struct DuplicateRowItem {
+    group-label: string,
+    file-name: string,
+    file-size: string,
+    is-keep: bool,
+    show-group-header: bool,
+    show-divider: bool,
+}
+
 component SettingsCard inherits Rectangle {
     border-radius: Theme.radius-card;
     background: Theme.bg-card;
@@ -106,6 +115,7 @@ component FontTile inherits Rectangle {
     in property <string> title;
     in property <string> sample: "The quick brown";
     in property <string> caption;
+    in property <string> sample-font-family: "";
     in property <int> sample-weight: 700;
     in property <length> sample-letter-spacing: 0px;
     in property <bool> selected: false;
@@ -152,6 +162,7 @@ component FontTile inherits Rectangle {
 
         Text {
             text: root.sample;
+            font-family: root.sample-font-family;
             font-size: 16px;
             font-weight: root.sample-weight;
             letter-spacing: root.sample-letter-spacing;
@@ -315,7 +326,7 @@ component ColorSwatch inherits Rectangle {
     border-radius: 23px;
     background: transparent;
     border-width: root.selected ? 2px : 0px;
-    border-color: Theme.text-primary;
+    border-color: Theme.accent;
 
     TouchArea {
         mouse-cursor: pointer;
@@ -335,19 +346,64 @@ component ColorSwatch inherits Rectangle {
 export component SettingsView inherits Flickable {
     callback view-animation();
     callback toggle-theme();
+    callback change-music-folder();
+    callback rescan-music-folder();
+    callback change-lyrics-folder();
+    callback rescan-lyrics-folder();
+    callback find-duplicates();
+    callback lyrics-font-style-changed(int);
+    callback lyrics-font-percent-changed(int);
+    callback match-album-art-changed(bool);
+    callback accent-swatch-selected(int);
 
-    // Data properties (default empty until real library scanning is bound).
+    // Offline library folder state (persisted in state.json).
+    in property <string> music-folder: "";
+    in property <int> music-count: 0;
+    in property <bool> music-folder-missing: false;
+    in property <string> lyrics-folder: "";
+    in property <int> lyrics-count: 0;
+    in property <bool> lyrics-folder-missing: false;
+
+    // Duplicate Songs scan results (read-only; never deletes or moves files).
+    in property <bool> duplicates-scanned: false;
+    in property <int> duplicate-group-count: 0;
+    in property <int> duplicate-extra-count: 0;
+    in property <string> duplicate-status-message: "";
+    in property <[DuplicateRowItem]> duplicate-rows;
+
+    // Data properties (default empty until Milestone 3 lyrics matching is bound).
     in property <bool> has-conflicts: false;
     in property <[LyricConflictItem]> lyric-conflicts;
     in property <[SongLyricItem]> songs-with-lyrics;
 
-    // Pure visual UI state only (no Rust logic wired yet).
-    in-out property <int> selected-font: 0;
-    in-out property <float> font-size-ratio: 0.8125; // maps 80%..160%, 0.8125 = 145%
-    in-out property <bool> match-album-art: true;
-    in-out property <int> selected-swatch: -1;
+    // Lyrics font style & size (synced with BeatsWindow and persisted in state.json).
+    // Uses nearest Windows system fonts where styles are not bundled (see report).
+    in-out property <int> lyrics-font-style: 0;
+    in-out property <int> lyrics-font-percent: 145; // 80..=160; default matches screenshot
 
-    property <int> font-size-pct: round(80.0 + root.font-size-ratio * 80.0);
+    // Appearance state (synced with Theme global and persisted in state.json).
+    in-out property <bool> match-album-art: true;
+    in-out property <int> selected-swatch: 0;
+
+    property <float> font-slider-ratio: max(0.0, min(1.0, (root.lyrics-font-percent - 80.0) / 80.0));
+    property <string> preview-font-family:
+        root.lyrics-font-style == 1 ? "Arial"
+        : root.lyrics-font-style == 3 ? "Trebuchet MS"
+        : root.lyrics-font-style == 4 ? "Georgia"
+        : root.lyrics-font-style == 5 ? "Consolas"
+        : "";
+    property <int> preview-font-weight:
+        root.lyrics-font-style == 2 ? 800
+        : root.lyrics-font-style == 3 ? 600
+        : root.lyrics-font-style == 4 ? 600
+        : root.lyrics-font-style == 5 ? 500
+        : 700;
+    property <length> preview-letter-spacing:
+        root.lyrics-font-style == 1 ? -0.2px
+        : root.lyrics-font-style == 2 ? -0.4px
+        : root.lyrics-font-style == 5 ? 0.8px
+        : 0px;
+    property <length> preview-font-size: 19px * (root.lyrics-font-percent / 100.0);
 
     viewport-width: self.width;
 
@@ -389,164 +445,224 @@ export component SettingsView inherits Flickable {
             }
 
             // Music Folder card
-            SettingsCard {
-                HorizontalLayout {
-                    padding: 20px;
-                    spacing: 16px;
-                    alignment: space-between;
+            VerticalLayout {
+                spacing: 6px;
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
+                SettingsCard {
+                    HorizontalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+                        alignment: space-between;
 
-                        Text {
-                            text: "Music Folder";
-                            font-size: 14px;
-                            font-weight: 700;
-                            color: Theme.text-primary;
-                        }
-
-                        Text {
-                            text: "Scans mp3, flac, m4a, wav, ogg, and opus files recursively across all subfolders.";
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-
-                        HorizontalLayout {
-                            padding-top: 4px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
                             spacing: 4px;
-                            alignment: start;
 
                             Text {
-                                text: "Selected:";
-                                font-size: 12px;
-                                font-weight: 600;
-                                color: Theme.text-primary;
-                            }
-                            Text {
-                                text: "D:\\";
-                                font-size: 12px;
+                                text: "Music Folder";
+                                font-size: 14px;
                                 font-weight: 700;
                                 color: Theme.text-primary;
                             }
+
+                            Text {
+                                text: "Scans mp3, flac, m4a, wav, ogg, and opus files recursively across all subfolders.";
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                padding-top: 4px;
+                                spacing: 4px;
+                                alignment: start;
+
+                                Text {
+                                    text: "Selected:";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.music-folder == "" ? "No folder selected" : root.music-folder;
+                                    font-size: 12px;
+                                    font-weight: root.music-folder == "" ? 400 : 700;
+                                    color: root.music-folder == "" ? Theme.text-muted : Theme.text-primary;
+                                    overflow: elide;
+                                }
+                            }
+
+                            if root.music-folder != "" && !root.music-folder-missing : Text {
+                                text: "\{root.music-count} songs found";
+                                font-size: 12px;
+                                color: Theme.text-muted;
+                            }
                         }
 
-                        Text {
-                            text: "763 songs found";
-                            font-size: 12px;
-                            color: Theme.text-muted;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+
+                            VerticalLayout {
+                                alignment: start;
+                                AccentPillButton {
+                                    label: "Change Music Folder";
+                                    clicked => { root.change-music-folder(); }
+                                    IconFolder {
+                                        width: 14px;
+                                        height: 14px;
+                                        icon-color: Theme.accent-on;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: start;
+                                OutlinePillButton {
+                                    label: "Rescan";
+                                    clicked => { root.rescan-music-folder(); }
+                                    IconRefresh {
+                                        width: 14px;
+                                        height: 14px;
+                                        icon-color: Theme.text-primary;
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+
+                if root.music-folder != "" && root.music-folder-missing : Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.warn-bg;
+                    border-width: 1px;
+                    border-color: Theme.warn-border;
 
                     HorizontalLayout {
-                        spacing: 10px;
-                        alignment: end;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        padding-left: 14px;
+                        padding-right: 14px;
 
-                        VerticalLayout {
-                            alignment: start;
-                            AccentPillButton {
-                                label: "Change Music Folder";
-                                IconFolder {
-                                    width: 14px;
-                                    height: 14px;
-                                    icon-color: Theme.accent-on;
-                                }
-                            }
-                        }
-
-                        VerticalLayout {
-                            alignment: start;
-                            OutlinePillButton {
-                                label: "Rescan";
-                                IconRefresh {
-                                    width: 14px;
-                                    height: 14px;
-                                    icon-color: Theme.text-primary;
-                                }
-                            }
+                        Text {
+                            text: "Folder not found. Connect the drive or choose a new folder.";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Theme.warn-text;
+                            wrap: word-wrap;
                         }
                     }
                 }
             }
 
             // Lyrics Folder card
-            SettingsCard {
-                HorizontalLayout {
-                    padding: 20px;
-                    spacing: 16px;
-                    alignment: space-between;
+            VerticalLayout {
+                spacing: 6px;
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
+                SettingsCard {
+                    HorizontalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+                        alignment: space-between;
 
-                        Text {
-                            text: "Lyrics Folder (.lrc)";
-                            font-size: 14px;
-                            font-weight: 700;
-                            color: Theme.text-primary;
-                        }
-
-                        Text {
-                            text: "Matches by file name first, then by artist and title tags. Edited lyrics save back to this folder.";
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-
-                        HorizontalLayout {
-                            padding-top: 4px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
                             spacing: 4px;
-                            alignment: start;
 
                             Text {
-                                text: "Selected:";
-                                font-size: 12px;
-                                font-weight: 600;
-                                color: Theme.text-primary;
-                            }
-                            Text {
-                                text: "D:\\Music\\00LYRICS";
-                                font-size: 12px;
+                                text: "Lyrics Folder (.lrc)";
+                                font-size: 14px;
                                 font-weight: 700;
                                 color: Theme.text-primary;
                             }
+
+                            Text {
+                                text: "Matches by file name first, then by artist and title tags. Edited lyrics save back to this folder.";
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                padding-top: 4px;
+                                spacing: 4px;
+                                alignment: start;
+
+                                Text {
+                                    text: "Selected:";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.lyrics-folder == "" ? "No folder selected" : root.lyrics-folder;
+                                    font-size: 12px;
+                                    font-weight: root.lyrics-folder == "" ? 400 : 700;
+                                    color: root.lyrics-folder == "" ? Theme.text-muted : Theme.text-primary;
+                                    overflow: elide;
+                                }
+                            }
+
+                            if root.lyrics-folder != "" && !root.lyrics-folder-missing : Text {
+                                text: "\{root.lyrics-count} lyrics files found, 0 songs matched";
+                                font-size: 12px;
+                                color: Theme.text-muted;
+                            }
                         }
 
-                        Text {
-                            text: "127 lyrics files found, 104 songs matched";
-                            font-size: 12px;
-                            color: Theme.text-muted;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+
+                            VerticalLayout {
+                                alignment: start;
+                                AccentPillButton {
+                                    label: "Change Lyrics Folder";
+                                    clicked => { root.change-lyrics-folder(); }
+                                    IconFolder {
+                                        width: 14px;
+                                        height: 14px;
+                                        icon-color: Theme.accent-on;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: start;
+                                OutlinePillButton {
+                                    label: "Rescan";
+                                    clicked => { root.rescan-lyrics-folder(); }
+                                    IconRefresh {
+                                        width: 14px;
+                                        height: 14px;
+                                        icon-color: Theme.text-primary;
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+
+                if root.lyrics-folder != "" && root.lyrics-folder-missing : Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.warn-bg;
+                    border-width: 1px;
+                    border-color: Theme.warn-border;
 
                     HorizontalLayout {
-                        spacing: 10px;
-                        alignment: end;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        padding-left: 14px;
+                        padding-right: 14px;
 
-                        VerticalLayout {
-                            alignment: start;
-                            AccentPillButton {
-                                label: "Change Lyrics Folder";
-                                IconFolder {
-                                    width: 14px;
-                                    height: 14px;
-                                    icon-color: Theme.accent-on;
-                                }
-                            }
-                        }
-
-                        VerticalLayout {
-                            alignment: start;
-                            OutlinePillButton {
-                                label: "Rescan";
-                                IconRefresh {
-                                    width: 14px;
-                                    height: 14px;
-                                    icon-color: Theme.text-primary;
-                                }
-                            }
+                        Text {
+                            text: "Folder not found. Connect the drive or choose a new folder.";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Theme.warn-text;
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -612,23 +728,37 @@ export component SettingsView inherits Flickable {
                             FontTile {
                                 title: "Default Sans";
                                 caption: "Clean UI sans-serif";
-                                selected: root.selected-font == 0;
-                                clicked => { root.selected-font = 0; }
+                                sample-font-family: "";
+                                sample-weight: 700;
+                                selected: root.lyrics-font-style == 0;
+                                clicked => {
+                                    root.lyrics-font-style = 0;
+                                    root.lyrics-font-style-changed(0);
+                                }
                             }
                             FontTile {
                                 title: "Helvetica Bold";
                                 caption: "Crisp neo-grotesk style";
+                                sample-font-family: "Arial";
                                 sample-weight: 700;
-                                selected: root.selected-font == 1;
-                                clicked => { root.selected-font = 1; }
+                                sample-letter-spacing: -0.2px;
+                                selected: root.lyrics-font-style == 1;
+                                clicked => {
+                                    root.lyrics-font-style = 1;
+                                    root.lyrics-font-style-changed(1);
+                                }
                             }
                             FontTile {
                                 title: "Modern Grotesk";
                                 caption: "Tight display bold for lyrics";
+                                sample-font-family: "";
                                 sample-weight: 800;
                                 sample-letter-spacing: -0.4px;
-                                selected: root.selected-font == 2;
-                                clicked => { root.selected-font = 2; }
+                                selected: root.lyrics-font-style == 2;
+                                clicked => {
+                                    root.lyrics-font-style = 2;
+                                    root.lyrics-font-style-changed(2);
+                                }
                             }
                         }
 
@@ -638,24 +768,36 @@ export component SettingsView inherits Flickable {
                             FontTile {
                                 title: "Soft Rounded";
                                 caption: "Friendly rounded letterforms";
+                                sample-font-family: "Trebuchet MS";
                                 sample-weight: 600;
-                                selected: root.selected-font == 3;
-                                clicked => { root.selected-font = 3; }
+                                selected: root.lyrics-font-style == 3;
+                                clicked => {
+                                    root.lyrics-font-style = 3;
+                                    root.lyrics-font-style-changed(3);
+                                }
                             }
                             FontTile {
                                 title: "Editorial Serif";
                                 caption: "Classic expressive serif";
+                                sample-font-family: "Georgia";
                                 sample-weight: 600;
-                                selected: root.selected-font == 4;
-                                clicked => { root.selected-font = 4; }
+                                selected: root.lyrics-font-style == 4;
+                                clicked => {
+                                    root.lyrics-font-style = 4;
+                                    root.lyrics-font-style-changed(4);
+                                }
                             }
                             FontTile {
                                 title: "Typewriter Mono";
                                 caption: "Balanced fixed-width lines";
+                                sample-font-family: "Consolas";
                                 sample-weight: 500;
                                 sample-letter-spacing: 0.8px;
-                                selected: root.selected-font == 5;
-                                clicked => { root.selected-font = 5; }
+                                selected: root.lyrics-font-style == 5;
+                                clicked => {
+                                    root.lyrics-font-style = 5;
+                                    root.lyrics-font-style-changed(5);
+                                }
                             }
                         }
                     }
@@ -698,7 +840,7 @@ export component SettingsView inherits Flickable {
                                     pct-txt := Text {
                                         width: parent.width;
                                         height: parent.height;
-                                        text: "\{root.font-size-pct}%";
+                                        text: "\{root.lyrics-font-percent}%";
                                         font-size: 12px;
                                         font-weight: 700;
                                         color: Theme.text-primary;
@@ -716,23 +858,35 @@ export component SettingsView inherits Flickable {
 
                             SizePresetPill {
                                 label: "Small";
-                                active: root.font-size-pct == 100;
-                                clicked => { root.font-size-ratio = 0.25; }
+                                active: root.lyrics-font-percent == 100;
+                                clicked => {
+                                    root.lyrics-font-percent = 100;
+                                    root.lyrics-font-percent-changed(100);
+                                }
                             }
                             SizePresetPill {
                                 label: "Medium";
-                                active: root.font-size-pct == 120;
-                                clicked => { root.font-size-ratio = 0.50; }
+                                active: root.lyrics-font-percent == 120;
+                                clicked => {
+                                    root.lyrics-font-percent = 120;
+                                    root.lyrics-font-percent-changed(120);
+                                }
                             }
                             SizePresetPill {
                                 label: "Large";
-                                active: root.font-size-pct == 135;
-                                clicked => { root.font-size-ratio = 0.6875; }
+                                active: root.lyrics-font-percent == 135;
+                                clicked => {
+                                    root.lyrics-font-percent = 135;
+                                    root.lyrics-font-percent-changed(135);
+                                }
                             }
                             SizePresetPill {
                                 label: "Extra Large";
-                                active: root.font-size-pct == 145;
-                                clicked => { root.font-size-ratio = 0.8125; }
+                                active: root.lyrics-font-percent == 145;
+                                clicked => {
+                                    root.lyrics-font-percent = 145;
+                                    root.lyrics-font-percent-changed(145);
+                                }
                             }
                         }
 
@@ -753,8 +907,6 @@ export component SettingsView inherits Flickable {
                                 height: 22px;
                                 background: transparent;
 
-                                property <float> clamped: max(0.0, min(1.0, root.font-size-ratio));
-
                                 Rectangle {
                                     x: 0px;
                                     y: (parent.height - 4px) / 2;
@@ -767,14 +919,14 @@ export component SettingsView inherits Flickable {
                                 Rectangle {
                                     x: 0px;
                                     y: (parent.height - 4px) / 2;
-                                    width: parent.width * slider-area.clamped;
+                                    width: parent.width * root.font-slider-ratio;
                                     height: 4px;
                                     border-radius: 2px;
                                     background: Theme.accent;
                                 }
 
                                 Rectangle {
-                                    x: (parent.width - 12px) * slider-area.clamped;
+                                    x: (parent.width - 12px) * root.font-slider-ratio;
                                     y: (parent.height - 12px) / 2;
                                     width: 12px;
                                     height: 12px;
@@ -785,8 +937,11 @@ export component SettingsView inherits Flickable {
                                 TouchArea {
                                     mouse-cursor: pointer;
                                     pointer-event(ev) => {
-                                        if (parent.width > 0px && (ev.kind == PointerEventKind.down || (self.pressed && ev.kind == PointerEventKind.move))) {
-                                            root.font-size-ratio = max(0.0, min(1.0, self.mouse-x / parent.width));
+                                        if (parent.width > 0px && (ev.kind == PointerEventKind.down || ev.kind == PointerEventKind.up || (self.pressed && ev.kind == PointerEventKind.move))) {
+                                            root.lyrics-font-percent = max(80, min(160, round(80.0 + max(0.0, min(1.0, self.mouse-x / parent.width)) * 80.0)));
+                                            if (ev.kind == PointerEventKind.down || ev.kind == PointerEventKind.up) {
+                                                root.lyrics-font-percent-changed(root.lyrics-font-percent);
+                                            }
                                         }
                                     }
                                 }
@@ -821,16 +976,22 @@ export component SettingsView inherits Flickable {
 
                                 Text {
                                     text: "She's from Texas, I";
-                                    font-size: 28px;
-                                    font-weight: 800;
+                                    font-family: root.preview-font-family;
+                                    font-size: root.preview-font-size;
+                                    font-weight: root.preview-font-weight;
+                                    letter-spacing: root.preview-letter-spacing;
                                     color: Theme.text-primary;
+                                    wrap: word-wrap;
                                 }
 
                                 Text {
                                     text: "can tell by the way";
-                                    font-size: 28px;
-                                    font-weight: 800;
+                                    font-family: root.preview-font-family;
+                                    font-size: root.preview-font-size;
+                                    font-weight: root.preview-font-weight;
+                                    letter-spacing: root.preview-letter-spacing;
                                     color: Theme.text-muted;
+                                    wrap: word-wrap;
                                 }
                             }
                         }
@@ -1009,64 +1170,184 @@ export component SettingsView inherits Flickable {
             }
 
             SettingsCard {
-                HorizontalLayout {
+                VerticalLayout {
                     padding: 20px;
-                    spacing: 16px;
-                    alignment: space-between;
+                    spacing: 14px;
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 16px;
+                        alignment: space-between;
 
-                        Text {
-                            text: "Find Duplicate Copies & Keep Best";
-                            font-size: 14px;
-                            font-weight: 700;
-                            color: Theme.text-primary;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+
+                            Text {
+                                text: "Find Duplicate Copies & Keep Best";
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+
+                                Text {
+                                    text: "Matches songs with the same name ending in copy tags like";
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    vertical-alignment: center;
+                                }
+                                CodeTag { label: "(1)"; }
+                                Text {
+                                    text: ",";
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    vertical-alignment: center;
+                                }
+                                CodeTag { label: "(2)"; }
+                                Text {
+                                    text: ", or";
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    vertical-alignment: center;
+                                }
+                                CodeTag { label: "copy"; }
+                                Text {
+                                    text: ". Keeps the song with the larger file size.";
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
 
-                        HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-
-                            Text {
-                                text: "Matches songs with the same name ending in copy tags like";
-                                font-size: 12px;
-                                color: Theme.text-secondary;
-                                vertical-alignment: center;
-                            }
-                            CodeTag { label: "(1)"; }
-                            Text {
-                                text: ",";
-                                font-size: 12px;
-                                color: Theme.text-secondary;
-                                vertical-alignment: center;
-                            }
-                            CodeTag { label: "(2)"; }
-                            Text {
-                                text: ", or";
-                                font-size: 12px;
-                                color: Theme.text-secondary;
-                                vertical-alignment: center;
-                            }
-                            CodeTag { label: "copy"; }
-                            Text {
-                                text: ". Keeps the song with the larger file size.";
-                                font-size: 12px;
-                                color: Theme.text-secondary;
-                                vertical-alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            AccentPillButton {
+                                label: "Find Duplicates";
+                                clicked => { root.find-duplicates(); }
+                                IconSearch {
+                                    width: 14px;
+                                    height: 14px;
+                                    icon-color: Theme.accent-on;
+                                }
                             }
                         }
                     }
 
-                    VerticalLayout {
-                        alignment: center;
-                        AccentPillButton {
-                            label: "Find Duplicates";
-                            IconSearch {
-                                width: 14px;
-                                height: 14px;
-                                icon-color: Theme.accent-on;
+                    if root.duplicates-scanned : VerticalLayout {
+                        spacing: 10px;
+
+                        Hairline {}
+
+                        Text {
+                            text: root.duplicate-status-message != ""
+                                ? root.duplicate-status-message
+                                : root.duplicate-group-count == 0
+                                    ? "No duplicate songs found."
+                                    : "\{root.duplicate-group-count} duplicate group(s) found (\{root.duplicate-extra-count} extra). No files were deleted.";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: root.duplicate-group-count == 0 ? Theme.text-muted : Theme.text-primary;
+                            wrap: word-wrap;
+                        }
+
+                        if root.duplicate-rows.length > 0 : Rectangle {
+                            height: min(260px, dup-list.preferred-height);
+                            border-radius: Theme.radius-lg;
+                            background: Theme.bg-card-inset;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+                            clip: true;
+
+                            Flickable {
+                                width: parent.width;
+                                height: parent.height;
+                                viewport-width: self.width;
+                                viewport-height: dup-list.preferred-height;
+
+                                dup-list := VerticalLayout {
+                                    for row in root.duplicate-rows : VerticalLayout {
+                                        if row.show-group-header : Rectangle {
+                                            height: 28px;
+                                            background: Theme.bg-surface;
+
+                                            HorizontalLayout {
+                                                padding-left: 14px;
+                                                padding-right: 14px;
+
+                                                Text {
+                                                    text: row.group-label;
+                                                    font-size: 11.5px;
+                                                    font-weight: 700;
+                                                    color: Theme.text-secondary;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            height: 40px;
+                                            background: transparent;
+
+                                            HorizontalLayout {
+                                                padding-left: 14px;
+                                                padding-right: 14px;
+                                                spacing: 12px;
+
+                                                Text {
+                                                    horizontal-stretch: 1;
+                                                    text: row.file-name;
+                                                    font-size: 12px;
+                                                    font-weight: row.is-keep ? 600 : 400;
+                                                    color: Theme.text-primary;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+
+                                                Text {
+                                                    text: row.file-size;
+                                                    font-size: 11.5px;
+                                                    color: Theme.text-muted;
+                                                    vertical-alignment: center;
+                                                }
+
+                                                VerticalLayout {
+                                                    alignment: center;
+
+                                                    Rectangle {
+                                                        height: 22px;
+                                                        width: badge-txt.preferred-width + 14px;
+                                                        border-radius: 6px;
+                                                        background: row.is-keep ? Theme.accent-soft : Theme.bg-surface;
+
+                                                        badge-txt := Text {
+                                                            width: parent.width;
+                                                            height: parent.height;
+                                                            text: row.is-keep ? "Keep" : "Extra";
+                                                            font-size: 11px;
+                                                            font-weight: 700;
+                                                            color: row.is-keep ? Theme.accent : Theme.text-secondary;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if row.show-divider : Rectangle {
+                                                x: 14px;
+                                                y: parent.height - 1px;
+                                                width: parent.width - 28px;
+                                                height: 1px;
+                                                background: Theme.border-subtle;
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1330,9 +1611,7 @@ export component SettingsView inherits Flickable {
                                         mouse-cursor: pointer;
                                         clicked => {
                                             root.match-album-art = !root.match-album-art;
-                                            if (root.match-album-art) {
-                                                root.selected-swatch = -1;
-                                            }
+                                            root.match-album-art-changed(root.match-album-art);
                                         }
                                     }
 
@@ -1361,6 +1640,7 @@ export component SettingsView inherits Flickable {
                                 clicked => {
                                     root.match-album-art = false;
                                     root.selected-swatch = 0;
+                                    root.accent-swatch-selected(0);
                                 }
                             }
                             ColorSwatch {
@@ -1369,6 +1649,7 @@ export component SettingsView inherits Flickable {
                                 clicked => {
                                     root.match-album-art = false;
                                     root.selected-swatch = 1;
+                                    root.accent-swatch-selected(1);
                                 }
                             }
                             ColorSwatch {
@@ -1377,6 +1658,7 @@ export component SettingsView inherits Flickable {
                                 clicked => {
                                     root.match-album-art = false;
                                     root.selected-swatch = 2;
+                                    root.accent-swatch-selected(2);
                                 }
                             }
                             ColorSwatch {
@@ -1385,6 +1667,7 @@ export component SettingsView inherits Flickable {
                                 clicked => {
                                     root.match-album-art = false;
                                     root.selected-swatch = 3;
+                                    root.accent-swatch-selected(3);
                                 }
                             }
                             ColorSwatch {
@@ -1393,6 +1676,7 @@ export component SettingsView inherits Flickable {
                                 clicked => {
                                     root.match-album-art = false;
                                     root.selected-swatch = 4;
+                                    root.accent-swatch-selected(4);
                                 }
                             }
                             ColorSwatch {
@@ -1401,6 +1685,7 @@ export component SettingsView inherits Flickable {
                                 clicked => {
                                     root.match-album-art = false;
                                     root.selected-swatch = 5;
+                                    root.accent-swatch-selected(5);
                                 }
                             }
                         }
