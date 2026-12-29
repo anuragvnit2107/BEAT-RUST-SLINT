@@ -215,6 +215,8 @@ export component BeatsWindow inherits Window {
 
                 // Now Playing full-width view (kept alive so center-active-lyric is always callable)
                 np-view := NowPlayingView {
+                    x: 0px;
+                    y: 0px;
                     width: parent.width;
                     height: parent.height;
                     visible: root.active-nav == "now-playing";

@@ -1874,7 +1874,7 @@ fn build_album_rows_n(
         .enumerate()
         .map(|(chunk_idx, chunk)| {
             let base = chunk_idx * cols;
-            let make = |offset: usize| -> (bool, AlbumGridItem) {
+            let mut make = |offset: usize| -> (bool, AlbumGridItem) {
                 match chunk.get(offset) {
                     Some(album) => (
                         true,
